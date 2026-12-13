@@ -55,7 +55,8 @@ jobs:
                     lib/ui/actions/collection/collection_file_actions.dart \
                     lib/ui/settings/backup/backup_settings_screen.dart \
                     lib/module/upload/service/file_uploader.dart \
-                    lib/main.dart
+                    lib/main.dart \
+                    lib/ui/tabs/albums_tab.dart
 
             - name: Free runner disk space
               run: sudo rm -rf /usr/share/dotnet

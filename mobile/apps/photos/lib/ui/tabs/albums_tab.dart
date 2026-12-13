@@ -42,7 +42,7 @@ import "package:photos/utils/device_info.dart";
 
 enum _AlbumsFilter { ente, onDevice, shared, received }
 
-enum _AlbumsMenuAction { toggleView, name, lastUpdated }
+enum _AlbumsMenuAction { toggleView, name, newestPhoto, lastUpdated }
 
 const double _albumsMoreOverlayWidth = 72;
 
@@ -779,6 +779,13 @@ class _AlbumsTabState extends State<AlbumsTab>
               : strings.sortZToA,
           isActive: currentSortKey == AlbumSortKey.albumName,
         ),
+        // DutchPharaoh: sort on the newest photo in each album.
+        EntePopupMenuOption(
+          value: _AlbumsMenuAction.newestPhoto,
+          label: strings.newest,
+          isActive: currentSortKey == AlbumSortKey.newestPhoto,
+          activeTrailingWidget: activeTrailingWidget,
+        ),
         EntePopupMenuOption(
           value: _AlbumsMenuAction.lastUpdated,
           label: strings.lastUpdated,
@@ -797,6 +804,9 @@ class _AlbumsTabState extends State<AlbumsTab>
         break;
       case _AlbumsMenuAction.name:
         await _setSortMode(AlbumSortKey.albumName);
+        break;
+      case _AlbumsMenuAction.newestPhoto:
+        await _setSortMode(AlbumSortKey.newestPhoto);
         break;
       case _AlbumsMenuAction.lastUpdated:
         await _setSortMode(AlbumSortKey.lastUpdated);
