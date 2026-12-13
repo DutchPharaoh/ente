@@ -32,6 +32,14 @@ jobs:
                   distribution: "temurin"
                   java-version: "17"
 
+            - name: Cache Gradle
+              uses: actions/cache@v4
+              with:
+                  path: |
+                      ~/.gradle/caches
+                      ~/.gradle/wrapper
+                  key: gradle-${{ runner.os }}-${{ hashFiles('mobile/apps/photos/android/**/*.gradle*', 'mobile/apps/photos/android/gradle/wrapper/gradle-wrapper.properties') }}
+
             - name: Install Flutter
               uses: ./.github/actions/setup-flutter
 
@@ -80,9 +88,16 @@ jobs:
 
             - name: Build APK
               run: |
-                  flutter build apk --release --flavor independent \
-                    --target-platform android-arm64 \
-                    --dart-define=cronetHttpNoPlay=true
+                  for attempt in 1 2 3; do
+                      if flutter build apk --release --flavor independent \
+                        --target-platform android-arm64 \
+                        --dart-define=cronetHttpNoPlay=true; then
+                          break
+                      fi
+                      if [ "$attempt" = 3 ]; then exit 1; fi
+                      echo "Build failed (attempt $attempt), retrying in 90s"
+                      sleep 90
+                  done
                   mkdir -p artifacts
                   mv build/app/outputs/flutter-apk/app-independent-release.apk \
                     "artifacts/ente-photos-dutchpharaoh-${GITHUB_RUN_NUMBER}.apk"
