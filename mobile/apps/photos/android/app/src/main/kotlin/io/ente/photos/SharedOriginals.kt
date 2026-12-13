@@ -11,7 +11,10 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.widget.Toast
+import androidx.core.app.NotificationCompat
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
@@ -71,11 +74,41 @@ object SharedOriginals {
                 "toast" -> {
                     val msg = call.argument<String>("message") ?: ""
                     Toast.makeText(appContext, msg, Toast.LENGTH_LONG).show()
+                    notifyDiag(appContext, msg)
                     result.success(null)
                 }
 
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    private var diagId = 7300
+
+    /** Diagnostics stay visible in the notification shade. */
+    private fun notifyDiag(context: Context, msg: String) {
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        "dp_shared_originals_diag",
+                        "Ente-opruimen diagnose",
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    ),
+                )
+            }
+            val n = NotificationCompat.Builder(context, "dp_shared_originals_diag")
+                .setSmallIcon(context.applicationInfo.icon)
+                .setContentTitle("Ente-opruimen")
+                .setContentText(msg)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(msg))
+                .setWhen(System.currentTimeMillis())
+                .setShowWhen(true)
+                .build()
+            nm.notify(diagId++, n)
+        } catch (e: Exception) {
+            Log.w(TAG, "diag notification failed", e)
         }
     }
 
