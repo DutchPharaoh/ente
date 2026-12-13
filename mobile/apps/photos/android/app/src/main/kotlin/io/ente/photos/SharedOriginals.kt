@@ -113,7 +113,10 @@ object SharedOriginals {
     }
 
     private fun resolve(context: Context, uri: Uri): Map<String, Any?> {
+        val debug = StringBuilder()
+        debug.append("uri=").append(uri).append("; perm=").append(permissionState(context))
         val (displayName, size) = queryNameAndSize(context, uri)
+        debug.append("; naam=").append(displayName).append("; grootte=").append(size)
         val candidates = LinkedHashSet<Long>()
 
         if (uri.authority == MediaStore.AUTHORITY) {
@@ -138,19 +141,102 @@ object SharedOriginals {
         // Wrapped provider URIs (e.g. Google Photos) often embed the media URI.
         MEDIA_URI_REGEX.findAll(Uri.decode(uri.toString())).lastOrNull()
             ?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { candidates.add(it) }
+        // Some gallery FileProviders expose the real file path.
+        queryDataPath(context, uri)?.let { path ->
+            debug.append("; pad=").append(path)
+            findByPath(context, path)?.let { candidates.add(it) }
+        }
+        debug.append("; kandidaten=").append(candidates)
 
         var mediaId: Long? = candidates.firstOrNull { verify(context, it, displayName, size) }
-        if (mediaId == null && displayName != null && size != null && size > 0) {
-            mediaId = findByNameAndSize(context, displayName, size)
+        if (mediaId == null && displayName != null) {
+            val matches = findByName(context, displayName)
+            debug.append("; opNaam=").append(matches.map { it.first })
+            mediaId = when {
+                matches.size == 1 -> matches[0].first
+                size != null && size > 0 ->
+                    matches.filter { it.second == size }.singleOrNull()?.first
+                else -> null
+            }
         }
-        Log.i(TAG, "Resolved $uri -> $mediaId ($displayName, $size)")
+        debug.append("; gekozen=").append(mediaId)
+        Log.i(TAG, debug.toString())
         return mapOf(
             "displayName" to displayName,
             "mediaId" to mediaId?.toString(),
-            "uri" to uri.toString(),
-            "size" to size,
-            "candidates" to candidates.joinToString(","),
+            "debug" to debug.toString(),
         )
+    }
+
+    private fun permissionState(context: Context): String {
+        fun granted(p: String) =
+            context.checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        return if (Build.VERSION.SDK_INT >= 33) {
+            val images = granted("android.permission.READ_MEDIA_IMAGES")
+            val partial = Build.VERSION.SDK_INT >= 34 &&
+                granted("android.permission.READ_MEDIA_VISUAL_USER_SELECTED")
+            when {
+                images -> "volledig"
+                partial -> "BEPERKT"
+                else -> "GEEN"
+            }
+        } else {
+            if (granted("android.permission.READ_EXTERNAL_STORAGE")) "volledig" else "GEEN"
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryDataPath(context: Context, uri: Uri): String? = try {
+        context.contentResolver.query(
+            uri,
+            arrayOf(MediaStore.MediaColumns.DATA),
+            null,
+            null,
+            null,
+        )?.use { c ->
+            if (c.moveToFirst() && c.columnCount > 0 && !c.isNull(0)) c.getString(0) else null
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun findByPath(context: Context, path: String): Long? = try {
+        context.contentResolver.query(
+            MediaStore.Files.getContentUri("external"),
+            arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.DATA}=?",
+            arrayOf(path),
+            null,
+        )?.use { c -> if (c.count == 1 && c.moveToFirst()) c.getLong(0) else null }
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Image/video rows with this exact display name: (id, size). */
+    private fun findByName(context: Context, name: String): List<Pair<Long, Long?>> {
+        val out = ArrayList<Pair<Long, Long?>>()
+        try {
+            context.contentResolver.query(
+                MediaStore.Files.getContentUri("external"),
+                arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.SIZE),
+                "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND " +
+                    "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?,?)",
+                arrayOf(
+                    name,
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(),
+                ),
+                null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    out.add(Pair(c.getLong(0), if (c.isNull(1)) null else c.getLong(1)))
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "name query failed", e)
+        }
+        return out
     }
 
     private fun queryNameAndSize(context: Context, uri: Uri): Pair<String?, Long?> {
@@ -200,38 +286,11 @@ object SharedOriginals {
             }
             val rowName = c.getString(0)
             val rowSize = if (c.isNull(1)) null else c.getLong(1)
-            if (size != null && size > 0 && rowSize != null && rowSize > 0) {
-                return rowSize == size
-            }
-            if (name != null && rowName != null) return name == rowName
+            if (size != null && size > 0 && rowSize != null && rowSize == size) return true
+            if (name != null && rowName != null && name == rowName) return true
             return size == null && name == null
         }
         return false
-    }
-
-    private fun findByNameAndSize(context: Context, name: String, size: Long): Long? {
-        val filesUri = MediaStore.Files.getContentUri("external")
-        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND " +
-            "${MediaStore.MediaColumns.SIZE}=? AND " +
-            "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?,?)"
-        val args = arrayOf(
-            name,
-            size.toString(),
-            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
-            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(),
-        )
-        context.contentResolver.query(
-            filesUri,
-            arrayOf(MediaStore.MediaColumns._ID),
-            selection,
-            args,
-            null,
-        )?.use { c ->
-            // Ambiguous matches are never deleted.
-            if (c.count != 1 || !c.moveToFirst()) return null
-            return c.getLong(0)
-        }
-        return null
     }
 
     private val MEDIA_URI_REGEX =

@@ -38,6 +38,7 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
   static const _kPermanent = 'dp.delete_shared_originals_permanently';
   static const _kTracked = 'dp.shared_originals_tracked';
   static const _kReady = 'dp.shared_originals_ready';
+  static const _kDiagLog = 'dp.shared_originals_diag_log';
 
   final _logger = Logger('SharedOriginalsCleanup');
   bool _observing = false;
@@ -46,9 +47,30 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
 
   SharedPreferences get _prefs => ServiceLocator.instance.prefs;
 
+  /// Keeps the last diagnostic lines so they can be read in settings.
+  void _record(String message) {
+    _logger.info('[diag] $message');
+    try {
+      final now = DateTime.now();
+      final t = '${now.hour.toString().padLeft(2, '0')}:'
+          '${now.minute.toString().padLeft(2, '0')}:'
+          '${now.second.toString().padLeft(2, '0')}';
+      final log = List<String>.of(_prefs.getStringList(_kDiagLog) ?? [])
+        ..add('$t $message');
+      final trimmed = log.length > 60 ? log.sublist(log.length - 60) : log;
+      unawaited(_prefs.setStringList(_kDiagLog, trimmed));
+    } catch (_) {}
+  }
+
+  List<String> get diagnosticsLog {
+    return List<String>.of(_prefs.getStringList(_kDiagLog) ?? []).reversed.toList();
+  }
+
+  Future<void> clearDiagnostics() => _prefs.remove(_kDiagLog);
+
   /// Temporary diagnostics: short Android toast + log line.
   void _diag(String message) {
-    _logger.info('[diag] $message');
+    _record(message);
     // Dart-side toast as well, in case the native channel is unavailable.
     Fluttertoast.showToast(
       msg: 'Ente-opruimen: $message',
@@ -116,7 +138,7 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
       return result;
     }
     for (final m in raw.whereType<Map<dynamic, dynamic>>()) {
-      _logger.info('[diag] native: $m');
+      _record('Android: ${m['debug'] ?? m}');
     }
 
     final entries = raw
@@ -178,7 +200,9 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
     if (localID == null || !isSupported) return;
     await _prefs.reload();
     final tracked = _getSet(_kTracked);
-    _logger.info('[diag] upload done $localID, tracked=$tracked');
+    if (tracked.isNotEmpty) {
+      _record('upload klaar voor $localID, gemarkeerd=$tracked');
+    }
     if (!tracked.remove(localID)) return;
     _diag('back-up klaar voor $localID, verwijderen...');
     final ready = _getSet(_kReady)..add(localID);
@@ -219,7 +243,7 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
     }
     final state = WidgetsBinding.instance.lifecycleState;
     if (state != AppLifecycleState.resumed) {
-      _logger.info('[diag] flush postponed, state=$state');
+      _record('verwijderen uitgesteld, app-status=$state');
       return;
     }
     // Give the share sheet / progress dialog a moment to settle.

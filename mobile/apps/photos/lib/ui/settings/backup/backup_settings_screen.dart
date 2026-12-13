@@ -6,6 +6,7 @@ import "package:ente_pure_utils/ente_pure_utils.dart";
 import "package:ente_strings/ente_strings.dart";
 import "package:ente_ui/utils/dialog_util.dart";
 import "package:flutter/material.dart";
+import "package:flutter/services.dart";
 import "package:photo_manager/photo_manager.dart";
 import "package:photos/service_locator.dart";
 import "package:photos/services/account/user_service.dart";
@@ -126,6 +127,41 @@ class BackupSettingsScreen extends StatelessWidget {
                 await service.setDeletePermanently(!service.deletePermanently);
               },
             ),
+          ),
+          const SizedBox(height: 8),
+          MenuComponent(
+            title: "Opruim-diagnose bekijken",
+            onTap: () async {
+              final service = SharedOriginalsCleanupService.instance;
+              final lines = service.diagnosticsLog;
+              final text = lines.isEmpty ? "Nog geen meldingen" : lines.join("\n\n");
+              await showDialog<void>(
+                context: context,
+                builder: (dialogContext) => AlertDialog(
+                  title: const Text("Opruim-diagnose"),
+                  content: SizedBox(
+                    width: double.maxFinite,
+                    child: SingleChildScrollView(child: SelectableText(text)),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () async {
+                        await service.clearDiagnostics();
+                        if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+                      },
+                      child: const Text("Wissen"),
+                    ),
+                    TextButton(
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: text));
+                        if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+                      },
+                      child: const Text("Kopiëren"),
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
         ],
         if (Platform.isIOS) ...[
