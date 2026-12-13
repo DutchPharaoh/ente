@@ -9,6 +9,7 @@ import "package:flutter/material.dart";
 import "package:photo_manager/photo_manager.dart";
 import "package:photos/service_locator.dart";
 import "package:photos/services/account/user_service.dart";
+import "package:photos/services/shared_originals_cleanup_service.dart";
 import "package:photos/services/sync/local_sync_service.dart";
 import "package:photos/services/sync/sync_service.dart";
 import "package:photos/ui/common/backup_flow_helper.dart";
@@ -88,6 +89,43 @@ class BackupSettingsScreen extends StatelessWidget {
                       flagService.cloudflareUploadWorker);
               await localSettings.setCFUploadProxyEnabled(newValue);
             },
+          ),
+        ],
+        if (Platform.isAndroid) ...[
+          const SizedBox(height: 24),
+          MenuComponent(
+            title: "Gedeelde media na back-up verwijderen",
+            subtitle:
+                "Foto's en video's die je via Delen naar Ente stuurt, worden "
+                "na een geslaagde back-up uit je galerij verwijderd",
+            subtitleMaxLines: 4,
+            trailing: ToggleSwitchComponent.async(
+              value: () => SharedOriginalsCleanupService.instance.isEnabled,
+              onChanged: () async {
+                final service = SharedOriginalsCleanupService.instance;
+                final enable = !service.isEnabled;
+                await service.setEnabled(enable);
+                if (enable && !await PhotoManager.canManageMedia()) {
+                  // Allows deletion without a confirmation dialog.
+                  await PhotoManager.requestManageMedia();
+                }
+              },
+            ),
+          ),
+          const SizedBox(height: 8),
+          MenuComponent(
+            title: "Definitief verwijderen",
+            subtitle: "Uit: naar de prullenbak van je telefoon (30 dagen "
+                "herstelbaar). Aan: meteen definitief verwijderen",
+            subtitleMaxLines: 4,
+            trailing: ToggleSwitchComponent.async(
+              value: () =>
+                  SharedOriginalsCleanupService.instance.deletePermanently,
+              onChanged: () async {
+                final service = SharedOriginalsCleanupService.instance;
+                await service.setDeletePermanently(!service.deletePermanently);
+              },
+            ),
           ),
         ],
         if (Platform.isIOS) ...[

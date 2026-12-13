@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:io";
 
 import "package:dio/dio.dart";
 import "package:ente_components/ente_components.dart";
@@ -18,6 +19,7 @@ import "package:photos/module/upload/service/file_uploader.dart";
 import "package:photos/services/collections_service.dart";
 import 'package:photos/services/favorites_service.dart';
 import "package:photos/services/ignored_files_service.dart";
+import "package:photos/services/shared_originals_cleanup_service.dart";
 import "package:photos/services/sync/remote_sync_service.dart";
 import 'package:photos/ui/actions/collection/collection_sharing_actions.dart';
 import 'package:photos/ui/common/progress_dialog.dart';
@@ -227,9 +229,39 @@ extension CollectionFileActions on CollectionActions {
       final List<EnteFile> filesPendingUpload = [];
       final int currentUserID = Configuration.instance.getUserID()!;
       if (sharedFiles != null) {
-        filesPendingUpload.addAll(
-          await convertIncomingSharedMediaToFile(sharedFiles, collectionID),
-        );
+        // DutchPharaoh: when "delete after backup" is on, upload the original
+        // device asset (full metadata) and remove it after a successful
+        // upload. Unresolvable items fall back to the regular shared copy.
+        final cleanup = SharedOriginalsCleanupService.instance;
+        final originalIDs = await cleanup.takeOriginalsFor(sharedFiles);
+        final remainingShared = <SharedMediaFile>[];
+        final originalAssets = <AssetEntity>[];
+        for (var i = 0; i < sharedFiles.length; i++) {
+          final id = originalIDs[i];
+          final asset = id == null ? null : await AssetEntity.fromId(id);
+          if (asset == null) {
+            remainingShared.add(sharedFiles[i]);
+          } else {
+            originalAssets.add(asset);
+            await deleteFileSystemEntityIfPresent(File(sharedFiles[i].path));
+          }
+        }
+        if (originalAssets.isNotEmpty) {
+          final assetFiles = await convertPicketAssets(
+            originalAssets,
+            collectionID,
+          );
+          await cleanup.track(assetFiles.map((f) => f.localID!));
+          filesPendingUpload.addAll(assetFiles);
+        }
+        if (remainingShared.isNotEmpty) {
+          filesPendingUpload.addAll(
+            await convertIncomingSharedMediaToFile(
+              remainingShared,
+              collectionID,
+            ),
+          );
+        }
       } else if (picketAssets != null) {
         filesPendingUpload.addAll(
           await convertPicketAssets(picketAssets, collectionID),

@@ -8,6 +8,7 @@ import 'package:ente_pure_utils/ente_pure_utils.dart';
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 import "package:permission_handler/permission_handler.dart";
+import 'package:photos/services/shared_originals_cleanup_service.dart';
 import 'package:photos/core/configuration.dart';
 import "package:photos/core/constants.dart";
 import 'package:photos/core/errors.dart';
@@ -900,6 +901,16 @@ class FileUploader {
     String? encryptedThumbnailPath, {
     bool isMultiPartUpload = false,
   }) async {
+    if (uploadCompleted) {
+      // DutchPharaoh: remove shared originals from the gallery after backup.
+      unawaited(
+        SharedOriginalsCleanupService.instance
+            .onUploadCompleted(file.localID)
+            .catchError((Object e, StackTrace s) {
+          _logger.warning("Shared originals cleanup failed", e, s);
+        }),
+      );
+    }
     if (mediaUploadData != null) {
       // delete the file from app's internal cache if it was copied to app
       // for upload. On iOS, only remove the file from photo_manager/app cache

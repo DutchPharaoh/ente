@@ -39,6 +39,7 @@ import "package:photos/locale.dart";
 import 'package:photos/module/upload/service/file_uploader.dart';
 import 'package:photos/module/upload/service/local_file_update_service.dart';
 import "package:photos/service_locator.dart";
+import "package:photos/services/shared_originals_cleanup_service.dart";
 import "package:photos/services/account/purchase_update_listener.dart";
 import "package:photos/services/account/user_service.dart";
 import 'package:photos/services/app_lifecycle_service.dart';
@@ -555,6 +556,7 @@ Future<void> _init(
     _logger.info("FileUploader init $tlog");
     await FileUploader.instance.init(preferences, isBackground);
     _logger.info("FileUploader init done $tlog");
+    if (!isBackground) SharedOriginalsCleanupService.instance.init();
 
     _logger.info("LocalSyncService init $tlog");
     await LocalSyncService.instance.init(preferences);
