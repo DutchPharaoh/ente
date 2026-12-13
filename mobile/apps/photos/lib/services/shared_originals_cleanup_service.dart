@@ -45,6 +45,14 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
 
   SharedPreferences get _prefs => ServiceLocator.instance.prefs;
 
+  /// Temporary diagnostics: short Android toast + log line.
+  void _diag(String message) {
+    _logger.info('[diag] $message');
+    _channel
+        .invokeMethod<void>('toast', {'message': 'Ente-opruimen: $message'})
+        .catchError((Object _) {});
+  }
+
   bool get isSupported => Platform.isAndroid;
 
   bool get isEnabled => isSupported && (_prefs.getBool(_kEnabled) ?? false);
@@ -62,6 +70,13 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
     _observing = true;
     WidgetsBinding.instance.addObserver(this);
     unawaited(flush());
+    // Uploads can finish in another isolate (background engine); poll so the
+    // foreground app still picks up queued deletions.
+    Timer.periodic(const Duration(seconds: 15), (_) {
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        unawaited(flush());
+      }
+    });
   }
 
   @override
@@ -84,7 +99,17 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
       _logger.warning('takePendingOriginals failed', e, s);
       return result;
     }
-    if (!isEnabled || raw == null || raw.isEmpty) return result;
+    if (!isEnabled) {
+      _diag('functie staat uit');
+      return result;
+    }
+    if (raw == null || raw.isEmpty) {
+      _diag('geen originele URI ontvangen van Android');
+      return result;
+    }
+    for (final m in raw.whereType<Map<dynamic, dynamic>>()) {
+      _logger.info('[diag] native: $m');
+    }
 
     final entries = raw
         .whereType<Map<dynamic, dynamic>>()
@@ -118,9 +143,13 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
         }
       }
     }
-    _logger.info(
-      'Resolved ${result.whereType<String>().length}/${shared.length} '
-      'shared files to device assets',
+    final names = shared.map((f) => basename(f.path)).join(', ');
+    final nativeInfo = entries
+        .map((e) => '${e.name ?? "?"}=${e.id ?? "geen id"}')
+        .join(', ');
+    _diag(
+      'gekoppeld ${result.whereType<String>().length}/${shared.length} '
+      '(gedeeld: $names; Android: $nativeInfo)',
     );
     return result;
   }
@@ -129,17 +158,21 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
   Future<void> track(Iterable<String> localIDs) async {
     final ids = localIDs.toSet();
     if (ids.isEmpty) return;
+    await _prefs.reload();
     final tracked = _getSet(_kTracked)..addAll(ids);
     await _prefs.setStringList(_kTracked, tracked.toList());
-    _logger.info('Tracking ${ids.length} shared originals for deletion');
+    _diag('${ids.length} origineel/originelen gemarkeerd ($ids)');
   }
 
   /// Called by FileUploader after a file was uploaded (or mapped to an
   /// existing upload).
   Future<void> onUploadCompleted(String? localID) async {
     if (localID == null || !isSupported) return;
+    await _prefs.reload();
     final tracked = _getSet(_kTracked);
+    _logger.info('[diag] upload done $localID, tracked=$tracked');
     if (!tracked.remove(localID)) return;
+    _diag('back-up klaar voor $localID, verwijderen...');
     final ready = _getSet(_kReady)..add(localID);
     await _prefs.setStringList(_kTracked, tracked.toList());
     await _prefs.setStringList(_kReady, ready.toList());
@@ -168,6 +201,7 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
   }
 
   Future<void> _flushOnce() async {
+    await _prefs.reload();
     final ready = _getSet(_kReady);
     if (ready.isEmpty) return;
     if (!isEnabled) {
@@ -175,7 +209,9 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
       await _prefs.setStringList(_kReady, []);
       return;
     }
-    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != AppLifecycleState.resumed) {
+      _logger.info('[diag] flush postponed, state=$state');
       return;
     }
     // Give the share sheet / progress dialog a moment to settle.
@@ -188,6 +224,11 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
       final LocalMediaMutationResult result = deletePermanently
           ? await LocalMediaClient.instance.deleteAssets(ids)
           : await LocalMediaClient.instance.moveToTrash(ids);
+      _diag(
+        '${deletePermanently ? "verwijderen" : "prullenbak"}: '
+        'status=${result.status.name}, gelukt=${result.affectedIDs}, '
+        'niet gevonden=${result.missingIDs}',
+      );
       handled
         ..addAll(result.affectedIDs)
         ..addAll(result.missingIDs);
@@ -205,6 +246,7 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
     } catch (e, s) {
       // e.g. activity detached; retry on next resume.
       _logger.warning('Deleting shared originals failed', e, s);
+      _diag('verwijderen mislukt: $e');
       return;
     }
 

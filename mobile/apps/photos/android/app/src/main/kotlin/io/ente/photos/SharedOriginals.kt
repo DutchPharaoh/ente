@@ -11,6 +11,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
+import android.widget.Toast
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
@@ -39,6 +40,7 @@ object SharedOriginals {
             else -> return
         }
         pending = uris
+        Log.i(TAG, "Captured ${uris.size} shared uris: $uris")
     }
 
     fun register(context: Context, messenger: BinaryMessenger) {
@@ -54,11 +56,22 @@ object SharedOriginals {
                                 resolve(appContext, uri)
                             } catch (e: Exception) {
                                 Log.w(TAG, "Failed to resolve $uri", e)
-                                mapOf("displayName" to null, "mediaId" to null)
+                                mapOf(
+                                    "displayName" to null,
+                                    "mediaId" to null,
+                                    "uri" to uri.toString(),
+                                    "error" to e.toString(),
+                                )
                             }
                         }
                         mainHandler.post { result.success(resolved) }
                     }
+                }
+
+                "toast" -> {
+                    val msg = call.argument<String>("message") ?: ""
+                    Toast.makeText(appContext, msg, Toast.LENGTH_LONG).show()
+                    result.success(null)
                 }
 
                 else -> result.notImplemented()
@@ -98,7 +111,13 @@ object SharedOriginals {
             mediaId = findByNameAndSize(context, displayName, size)
         }
         Log.i(TAG, "Resolved $uri -> $mediaId ($displayName, $size)")
-        return mapOf("displayName" to displayName, "mediaId" to mediaId?.toString())
+        return mapOf(
+            "displayName" to displayName,
+            "mediaId" to mediaId?.toString(),
+            "uri" to uri.toString(),
+            "size" to size,
+            "candidates" to candidates.joinToString(","),
+        )
     }
 
     private fun queryNameAndSize(context: Context, uri: Uri): Pair<String?, Long?> {
