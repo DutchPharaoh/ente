@@ -129,6 +129,8 @@ class BackupSettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
+          const _AllFilesAccessItem(),
+          const SizedBox(height: 8),
           MenuComponent(
             title: "Opruim-diagnose bekijken",
             onTap: () async {
@@ -356,3 +358,57 @@ Future<_FolderPromptAction?> _showOnlyNewBackupFolderPrompt({
 }
 
 enum _FolderPromptAction { selectFolders, continueAnyway }
+
+/// DutchPharaoh: status + shortcut for "All files access", which enables
+/// deleting shared originals while Ente is in the background.
+class _AllFilesAccessItem extends StatefulWidget {
+  const _AllFilesAccessItem();
+
+  @override
+  State<_AllFilesAccessItem> createState() => _AllFilesAccessItemState();
+}
+
+class _AllFilesAccessItemState extends State<_AllFilesAccessItem>
+    with WidgetsBindingObserver {
+  bool? _granted;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final granted =
+        await SharedOriginalsCleanupService.instance.hasAllFilesAccess();
+    if (mounted) setState(() => _granted = granted);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final status = switch (_granted) {
+      true => "Aan: verwijderen werkt ook als Ente niet open is",
+      false => "Uit: tik om 'Toegang tot alle bestanden' te geven",
+      null => "Controleren...",
+    };
+    return MenuComponent(
+      title: "Ook op de achtergrond verwijderen",
+      subtitle: status,
+      subtitleMaxLines: 4,
+      onTap: () =>
+          SharedOriginalsCleanupService.instance.openAllFilesAccessSettings(),
+    );
+  }
+}

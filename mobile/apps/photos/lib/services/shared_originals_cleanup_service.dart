@@ -17,7 +17,6 @@ import 'dart:io';
 import 'package:ente_photos_platform/ente_photos_platform.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:fluttertoast/fluttertoast.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -34,6 +33,9 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
   static final instance = SharedOriginalsCleanupService._();
 
   static const _channel = MethodChannel('io.ente.photos/shared_originals');
+  static const _directChannel = MethodChannel(
+    'io.ente.photos.platform/dp_direct_delete',
+  );
   static const _kEnabled = 'dp.delete_shared_originals_after_upload';
   static const _kPermanent = 'dp.delete_shared_originals_permanently';
   static const _kTracked = 'dp.shared_originals_tracked';
@@ -68,18 +70,7 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
 
   Future<void> clearDiagnostics() => _prefs.remove(_kDiagLog);
 
-  /// Temporary diagnostics: short Android toast + log line.
-  void _diag(String message) {
-    _record(message);
-    // Dart-side toast as well, in case the native channel is unavailable.
-    Fluttertoast.showToast(
-      msg: 'Ente-opruimen: $message',
-      toastLength: Toast.LENGTH_LONG,
-    ).catchError((Object _) => null);
-    _channel
-        .invokeMethod<void>('toast', {'message': 'Ente-opruimen: $message'})
-        .catchError((Object _) {});
-  }
+  void _diag(String message) => _record(message);
 
   bool get isSupported => Platform.isAndroid;
 
@@ -91,6 +82,25 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
 
   Future<void> setDeletePermanently(bool value) =>
       _prefs.setBool(_kPermanent, value);
+
+  /// "All files access": lets us delete without an Activity (background).
+  Future<bool> hasAllFilesAccess() async {
+    if (!isSupported) return false;
+    try {
+      return await _directChannel.invokeMethod<bool>('hasAllFilesAccess') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> openAllFilesAccessSettings() async {
+    try {
+      await _directChannel.invokeMethod<void>('openAllFilesAccessSettings');
+    } catch (e, s) {
+      _logger.warning('openAllFilesAccessSettings failed', e, s);
+    }
+  }
 
   /// Call once from the foreground app start.
   void init() {
@@ -241,45 +251,86 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
       await _prefs.setStringList(_kReady, []);
       return;
     }
-    final state = WidgetsBinding.instance.lifecycleState;
-    if (state != AppLifecycleState.resumed) {
-      _record('verwijderen uitgesteld, app-status=$state');
-      return;
-    }
-    // Give the share sheet / progress dialog a moment to settle.
-    await Future<void>.delayed(const Duration(milliseconds: 600));
-
     final ids = ready.toList();
     final removed = <String>{};
     final handled = <String>{};
-    try {
-      final LocalMediaMutationResult result = deletePermanently
-          ? await LocalMediaClient.instance.deleteAssets(ids)
-          : await LocalMediaClient.instance.moveToTrash(ids);
-      _diag(
-        '${deletePermanently ? "verwijderen" : "prullenbak"}: '
-        'status=${result.status.name}, gelukt=${result.affectedIDs}, '
-        'niet gevonden=${result.missingIDs}',
-      );
-      handled
-        ..addAll(result.affectedIDs)
-        ..addAll(result.missingIDs);
-      if (result.isCancelled) {
-        _logger.info('User declined deleting ${ids.length} shared originals');
-        handled.addAll(ids);
-      } else {
-        removed.addAll(result.affectedIDs);
+
+    if (await hasAllFilesAccess()) {
+      // Works from the background engine too; no dialog, no Activity.
+      try {
+        final res = await _directChannel.invokeMapMethod<String, dynamic>(
+          'removeAssets',
+          {'ids': ids, 'permanent': deletePermanently},
+        );
+        if (res == null || res['error'] != null) {
+          _diag('achtergrond-verwijderen mislukt: ${res?['error']}');
+          return;
+        }
+        List<String> list(String key) =>
+            (res[key] as List<dynamic>? ?? const []).cast<String>();
+        removed
+          ..addAll(list('trashed'))
+          ..addAll(list('deleted'));
+        final failed = list('failed');
+        // Failed items are not retried forever; details are in the log.
+        handled
+          ..addAll(removed)
+          ..addAll(list('missing'))
+          ..addAll(failed);
+        final notes = list('notes');
+        _diag(
+          'direct: prullenbak=${list('trashed')}, verwijderd=${list('deleted')}'
+          ', niet gevonden=${list('missing')}, mislukt=$failed'
+          '${notes.isEmpty ? '' : ' (${notes.join('; ')})'}',
+        );
+      } catch (e, s) {
+        _logger.warning('Direct delete failed', e, s);
+        _diag('achtergrond-verwijderen mislukt: $e');
+        return;
       }
-    } on UnsupportedError {
-      // Android 10 and lower.
-      final deleted = await PhotoManager.editor.deleteWithIds(ids);
-      removed.addAll(deleted);
-      handled.addAll(ids);
-    } catch (e, s) {
-      // e.g. activity detached; retry on next resume.
-      _logger.warning('Deleting shared originals failed', e, s);
-      _diag('verwijderen mislukt: $e');
-      return;
+    } else {
+      // Without all files access Android needs a visible Activity.
+      AppLifecycleState? state;
+      try {
+        state = WidgetsBinding.instance.lifecycleState;
+      } catch (_) {
+        state = null;
+      }
+      if (state != AppLifecycleState.resumed) {
+        _record('verwijderen uitgesteld tot Ente open is (geen toegang tot '
+            'alle bestanden), app-status=$state');
+        return;
+      }
+      // Give the share sheet / progress dialog a moment to settle.
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      try {
+        final LocalMediaMutationResult result = deletePermanently
+            ? await LocalMediaClient.instance.deleteAssets(ids)
+            : await LocalMediaClient.instance.moveToTrash(ids);
+        _diag(
+          '${deletePermanently ? "verwijderen" : "prullenbak"}: '
+          'status=${result.status.name}, gelukt=${result.affectedIDs}, '
+          'niet gevonden=${result.missingIDs}',
+        );
+        handled
+          ..addAll(result.affectedIDs)
+          ..addAll(result.missingIDs);
+        if (result.isCancelled) {
+          handled.addAll(ids);
+        } else {
+          removed.addAll(result.affectedIDs);
+        }
+      } on UnsupportedError {
+        // Android 10 and lower.
+        final deleted = await PhotoManager.editor.deleteWithIds(ids);
+        removed.addAll(deleted);
+        handled.addAll(ids);
+      } catch (e, s) {
+        // e.g. activity detached; retry on next resume.
+        _logger.warning('Deleting shared originals failed', e, s);
+        _diag('verwijderen mislukt: $e');
+        return;
+      }
     }
 
     final remaining = _getSet(_kReady)..removeAll(handled);
