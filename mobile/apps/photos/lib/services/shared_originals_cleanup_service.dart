@@ -17,6 +17,7 @@ import 'dart:io';
 import 'package:ente_photos_platform/ente_photos_platform.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:fluttertoast/fluttertoast.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -48,6 +49,11 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
   /// Temporary diagnostics: short Android toast + log line.
   void _diag(String message) {
     _logger.info('[diag] $message');
+    // Dart-side toast as well, in case the native channel is unavailable.
+    Fluttertoast.showToast(
+      msg: 'Ente-opruimen: $message',
+      toastLength: Toast.LENGTH_LONG,
+    ).catchError((Object _) => null);
     _channel
         .invokeMethod<void>('toast', {'message': 'Ente-opruimen: $message'})
         .catchError((Object _) {});
@@ -92,11 +98,13 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
   Future<List<String?>> takeOriginalsFor(List<SharedMediaFile> shared) async {
     final result = List<String?>.filled(shared.length, null);
     if (!isSupported) return result;
+    _diag('${shared.length} gedeeld bestand(en) ontvangen, aan=$isEnabled');
     List<dynamic>? raw;
     try {
       raw = await _channel.invokeListMethod<dynamic>('takePendingOriginals');
     } catch (e, s) {
       _logger.warning('takePendingOriginals failed', e, s);
+      _diag('Android-koppeling mislukt: $e');
       return result;
     }
     if (!isEnabled) {
