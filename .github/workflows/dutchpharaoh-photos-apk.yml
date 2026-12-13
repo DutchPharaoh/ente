@@ -7,6 +7,8 @@ on:
     push:
         branches:
             - dutchpharaoh
+        paths-ignore:
+            - ".github/workflows/dutchpharaoh-sync-upstream.yml"
     workflow_dispatch:
 
 permissions:
@@ -56,7 +58,8 @@ jobs:
                     lib/ui/settings/backup/backup_settings_screen.dart \
                     lib/module/upload/service/file_uploader.dart \
                     lib/main.dart \
-                    lib/ui/tabs/albums_tab.dart
+                    lib/ui/tabs/albums_tab.dart \
+                    lib/services/update_service.dart
 
             - name: Free runner disk space
               run: sudo rm -rf /usr/share/dotnet
@@ -87,11 +90,22 @@ jobs:
                     echo "SIGNING_STORE_PASSWORD=$pass"
                   } >> "$GITHUB_ENV"
 
+            - name: Version
+              run: |
+                  base="$(grep '^version:' pubspec.yaml | sed -E 's/version: *([^+]+).*/\1/')"
+                  # Always above earlier DP builds (first build was 2158).
+                  code=$((100000 + GITHUB_RUN_NUMBER))
+                  echo "DP_VERSION_NAME=${base}-dp${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+                  echo "DP_VERSION_CODE=${code}" >> "$GITHUB_ENV"
+                  echo "DP_APK=ente-photos-dutchpharaoh-${GITHUB_RUN_NUMBER}.apk" >> "$GITHUB_ENV"
+
             - name: Build APK
               run: |
                   for attempt in 1 2 3; do
                       if flutter build apk --release --flavor independent \
                         --target-platform android-arm64 \
+                        --build-name="$DP_VERSION_NAME" \
+                        --build-number="$DP_VERSION_CODE" \
                         --dart-define=cronetHttpNoPlay=true; then
                           break
                       fi
@@ -101,7 +115,26 @@ jobs:
                   done
                   mkdir -p artifacts
                   mv build/app/outputs/flutter-apk/app-independent-release.apk \
-                    "artifacts/ente-photos-dutchpharaoh-${GITHUB_RUN_NUMBER}.apk"
+                    "artifacts/$DP_APK"
+
+            - name: Update manifest for in-app updates
+              run: |
+                  size=$(stat -c %s "artifacts/$DP_APK")
+                  url="https://github.com/${GITHUB_REPOSITORY}/releases/download/dp-photos-${GITHUB_RUN_NUMBER}/${DP_APK}"
+                  python3 - "$size" "$url" > artifacts/independent.json <<'PY'
+                  import json, os, sys
+                  print(json.dumps({"latestVersion": {
+                      "name": os.environ["DP_VERSION_NAME"],
+                      "code": int(os.environ["DP_VERSION_CODE"]),
+                      "changelog": ["Ente " + os.environ["DP_VERSION_NAME"] + " met DutchPharaoh-aanpassingen"],
+                      "shouldForceUpdate": False,
+                      "lastSupportedVersionCode": 0,
+                      "url": sys.argv[2],
+                      "size": int(sys.argv[1]),
+                      "shouldNotify": True,
+                  }}))
+                  PY
+                  cat artifacts/independent.json
 
             - name: Upload APK artifact
               uses: actions/upload-artifact@v4
@@ -113,8 +146,11 @@ jobs:
               uses: softprops/action-gh-release@v2
               with:
                   tag_name: dp-photos-${{ github.run_number }}
-                  name: Ente Photos DutchPharaoh build ${{ github.run_number }}
+                  name: Ente Photos ${{ env.DP_VERSION_NAME }}
+                  make_latest: "true"
                   body: |
-                      Ente Photos met "Gedeelde media na back-up verwijderen".
-                      Aanzetten: Instellingen > Back-up > Back-upinstellingen.
-                  files: mobile/apps/photos/artifacts/*.apk
+                      Ente Photos ${{ env.DP_VERSION_NAME }} met DutchPharaoh-aanpassingen:
+                      gedeelde media na back-up verwijderen, sorteren op Nieuwste.
+                  files: |
+                      mobile/apps/photos/artifacts/*.apk
+                      mobile/apps/photos/artifacts/independent.json

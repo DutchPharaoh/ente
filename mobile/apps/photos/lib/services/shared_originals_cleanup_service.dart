@@ -147,8 +147,9 @@ class SharedOriginalsCleanupService with WidgetsBindingObserver {
       _diag('geen originele URI ontvangen van Android');
       return result;
     }
+    // Only log the detailed lookup for items that could not be matched.
     for (final m in raw.whereType<Map<dynamic, dynamic>>()) {
-      _record('Android: ${m['debug'] ?? m}');
+      if (m['mediaId'] == null) _record('niet gevonden: ${m['debug'] ?? m}');
     }
 
     final entries = raw

@@ -1,0 +1,82 @@
+name: "DutchPharaoh sync Ente releases"
+
+# Daily: when ente-io publishes a new stable Photos release that is newer than
+# the version on the dutchpharaoh branch, merge it in and start a new APK
+# build. A merge conflict makes this run fail (GitHub e-mails the failure).
+#
+# Needs secret DP_SYNC_TOKEN: a fine-grained token for DutchPharaoh/ente with
+# Contents + Workflows read/write. The default token may not push the
+# workflow-file changes that Ente releases contain. A push with this token
+# starts the APK build workflow by itself.
+
+on:
+    schedule:
+        - cron: "17 4 * * *"
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: dutchpharaoh-sync-upstream
+    cancel-in-progress: false
+
+jobs:
+    sync:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Check token
+              env:
+                  DP_SYNC_TOKEN: ${{ secrets.DP_SYNC_TOKEN }}
+              run: |
+                  if [ -z "${DP_SYNC_TOKEN:-}" ]; then
+                      echo "::error::Secret DP_SYNC_TOKEN is missing."
+                      exit 1
+                  fi
+
+            - name: Checkout
+              uses: actions/checkout@v4
+              with:
+                  token: ${{ secrets.DP_SYNC_TOKEN }}
+                  ref: dutchpharaoh
+                  fetch-depth: 0
+                  filter: blob:none
+
+            - name: Find newest stable Ente Photos release
+              id: find
+              run: |
+                  set -euo pipefail
+                  latest_tag="$(git ls-remote --tags --refs https://github.com/ente-io/ente.git 'refs/tags/photos-v*' \
+                    | awk '{print $2}' | sed 's#refs/tags/##' \
+                    | grep -E '^photos-v[0-9]+\.[0-9]+\.[0-9]+$' \
+                    | sort -V | tail -1)"
+                  latest="${latest_tag#photos-v}"
+                  current="$(grep '^version:' mobile/apps/photos/pubspec.yaml | sed -E 's/version: *([^+]+).*/\1/')"
+                  echo "Newest Ente release: $latest, branch version: $current"
+                  newest="$(printf '%s\n%s\n' "$latest" "$current" | sort -V | tail -1)"
+                  if [ "$latest" = "$current" ] || [ "$newest" != "$latest" ]; then
+                      echo "Nothing to do."
+                      echo "tag=" >> "$GITHUB_OUTPUT"
+                  else
+                      echo "tag=$latest_tag" >> "$GITHUB_OUTPUT"
+                  fi
+
+            - name: Merge release
+              if: steps.find.outputs.tag != ''
+              env:
+                  TAG: ${{ steps.find.outputs.tag }}
+              run: |
+                  set -euo pipefail
+                  git config user.name "DutchPharaoh"
+                  git config user.email "DutchPharaoh@users.noreply.github.com"
+                  git fetch --filter=blob:none https://github.com/ente-io/ente.git "refs/tags/$TAG:refs/tags/$TAG"
+                  if git merge-base --is-ancestor "$TAG" HEAD; then
+                      echo "$TAG already merged."
+                      exit 0
+                  fi
+                  if ! git merge --no-edit -m "Merge Ente release $TAG" "$TAG"; then
+                      git merge --abort || true
+                      echo "::error::Merge conflict with $TAG; needs manual fix."
+                      exit 1
+                  fi
+                  git push origin HEAD:dutchpharaoh

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
@@ -150,9 +151,16 @@ class UpdateService {
 
   Future<LatestVersionInfo> _getLatestVersionInfo() async {
     final response = await NetworkClient.instance.getDio().get(
-      "https://ente.com/release-info/independent.json",
+      // DutchPharaoh: own builds update from the fork's releases, never from
+      // the official APK (different signing key).
+      "https://github.com/DutchPharaoh/ente/releases/latest/download/"
+      "independent.json",
     );
-    return LatestVersionInfo.fromMap(response.data["latestVersion"]);
+    // GitHub serves release assets as octet-stream, so decode if needed.
+    final data = response.data is String
+        ? jsonDecode(response.data as String)
+        : response.data;
+    return LatestVersionInfo.fromMap(data["latestVersion"]);
   }
 
   bool isIndependent() {
