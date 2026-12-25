@@ -11,7 +11,7 @@ name: "DutchPharaoh sync Ente releases"
 
 on:
     schedule:
-        - cron: "17 4 * * *"
+        - cron: "17 4 * * *" # daily ~05:17 Amsterdam (winter time)
     workflow_dispatch:
 
 permissions:
@@ -54,7 +54,9 @@ jobs:
                   current="$(grep '^version:' mobile/apps/photos/pubspec.yaml | sed -E 's/version: *([^+]+).*/\1/')"
                   echo "Newest Ente release: $latest, branch version: $current"
                   newest="$(printf '%s\n%s\n' "$latest" "$current" | sort -V | tail -1)"
-                  if [ "$latest" = "$current" ] || [ "$newest" != "$latest" ]; then
+                  # Equal versions still merge: our branch number comes from Ente's
+                  # development branch, so the release itself may be newer.
+                  if [ "$newest" != "$latest" ]; then
                       echo "Nothing to do."
                       echo "tag=" >> "$GITHUB_OUTPUT"
                   else
