@@ -11,7 +11,7 @@ name: "DutchPharaoh sync Ente releases"
 
 on:
     schedule:
-        - cron: "17 4 * * *" # daily ~05:17 Amsterdam (winter time)
+        - cron: "17 4 * * *" # daily 04:17 UTC (~05:17 Amsterdam in winter)
     workflow_dispatch:
 
 permissions:
