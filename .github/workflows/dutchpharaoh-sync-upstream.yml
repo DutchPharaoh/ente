@@ -1,6 +1,6 @@
 name: "DutchPharaoh sync Ente releases"
 
-# Daily: when ente-io publishes a new stable Photos release that is newer than
+# Four times a day: when ente-io publishes a new stable Photos release that is newer than
 # the version on the dutchpharaoh branch, merge it in and start a new APK
 # build. A merge conflict makes this run fail (GitHub e-mails the failure).
 #
@@ -11,7 +11,9 @@ name: "DutchPharaoh sync Ente releases"
 
 on:
     schedule:
-        - cron: "17 4 * * *" # daily 04:17 UTC (~05:17 Amsterdam in winter)
+        # Four times a day: GitHub may delay or drop scheduled runs, so a
+        # missed run is picked up by the next one. Runs are idempotent.
+        - cron: "17 4,10,16,22 * * *"
     workflow_dispatch:
 
 permissions:
