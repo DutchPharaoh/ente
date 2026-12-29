@@ -6,11 +6,11 @@ import "package:app_links/app_links.dart";
 import "package:ente_crypto/ente_crypto.dart";
 import "package:ente_pure_utils/ente_pure_utils.dart";
 import "package:ente_strings/ente_strings.dart";
-import "package:flutter/material.dart";
 import "package:flutter/scheduler.dart";
 import "package:flutter/services.dart";
 import "package:flutter_local_notifications/flutter_local_notifications.dart";
 import "package:logging/logging.dart";
+import "package:material_ui/material_ui.dart";
 import "package:media_extension/media_extension_action_types.dart";
 import "package:move_to_background/move_to_background.dart";
 import "package:package_info_plus/package_info_plus.dart";
@@ -56,6 +56,7 @@ import "package:photos/services/sync/remote_sync_service.dart";
 import "package:photos/services/update_service.dart";
 import "package:photos/states/user_details_state.dart";
 import "package:photos/theme/ente_theme.dart";
+import "package:photos/ui/account/recovery_key_page.dart";
 import "package:photos/ui/collections/collection_action_sheet.dart";
 import "package:photos/ui/components/buttons/button_widget.dart";
 import "package:photos/ui/components/models/button_type.dart";
@@ -155,15 +156,16 @@ class _HomeWidgetState extends State<HomeWidget> {
 
   List<int> get _tabIndices => homeTabIndices(showFeed: !isLocalGalleryMode);
 
-  void _startWithoutAccountFlow() {
-    setState(() {
-      _startWithoutAccount = true;
-    });
-  }
-
-  void _handleMissingRecoveryKey() {
-    if (Configuration.instance.isMissingRecoveryKey) {
+  void _handleRecoveryKey() {
+    final config = Configuration.instance;
+    if (config.isMissingRecoveryKey) {
       Bus.instance.fire(TriggerLogoutEvent());
+    } else if (config.shouldShowRecoveryKey &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      RecoveryKeyPage.showForSignup(
+        context,
+        CryptoUtil.bin2hex(config.getRecoveryKey()),
+      );
     }
   }
 
@@ -226,7 +228,7 @@ class _HomeWidgetState extends State<HomeWidget> {
       _startWithoutAccount = false;
       unawaited(localSettings.setLocalGalleryOnboardingPending(false));
       setState(() {});
-      _handleMissingRecoveryKey();
+      _handleRecoveryKey();
       if (!isLocalGalleryMode) {
         flagService.flags;
       }
@@ -351,9 +353,8 @@ class _HomeWidgetState extends State<HomeWidget> {
       MemoryShareService.instance.listMemoryShares().ignore();
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _handleMissingRecoveryKey();
-      }
+      if (!mounted) return;
+      _handleRecoveryKey();
     });
   }
 
@@ -1059,9 +1060,7 @@ class _HomeWidgetState extends State<HomeWidget> {
         return const GrantPermissionsWidget(startWithoutAccount: true);
       }
       if (!shouldUseLocalGalleryEntryFlow) {
-        return LandingPageWidget(
-          onStartWithoutAccount: _startWithoutAccountFlow,
-        );
+        return const LandingPageWidget();
       }
     }
     _ensurePersonSync();

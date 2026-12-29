@@ -15,5 +15,6 @@ pub mod locker;
 #[cfg(feature = "ocr")]
 pub mod ocr;
 pub mod recovery;
-pub mod security;
+#[cfg(feature = "referrals")]
+pub mod referrals;
 pub mod session;

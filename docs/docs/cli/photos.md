@@ -90,12 +90,16 @@ ente photos file view IMG_0001.jpg
 ente photos file download 1580559962386999 --output ./IMG_0001.jpg
 ```
 
+Use `file view` to check a photo's date, location, file size and resolution in megapixels without downloading the original.
+
 A file selector is a file ID or an exact name; when several files share a name, the CLI lists the candidates and you pick an ID. Download prints `Downloaded "IMG_0001.jpg" to ./IMG_0001.jpg.` and refuses to overwrite an existing file. A Live Photo downloads as a ZIP archive. Lists show 100 results and then print `Showing first 100 results; use --limit N or --all to see more.` on the terminal.
 
 ## Filter and sort files
 
 ```sh
 ente photos file list --type video --since 2024-01-01 --before 2025-01-01
+ente photos file list --year 2024 --month 3 --search beach
+ente photos file list --month 2 --day 29
 ente photos file list --search "beach sunset" --no-location
 ente photos file list --sort size --limit 20
 ente photos file list --type video --min-size 500MB
@@ -103,6 +107,7 @@ ente photos file list --type video --min-size 500MB
 
 - `--type` takes `image`, `video` or `livephoto`; repeat it to include several types.
 - `--since` and `--before` take a date such as `2024-06-01`, a date and time such as `2024-06-01T10:00`, or an RFC 3339 timestamp with a timezone, which is read in your computer's time zone. They compare it with the file's date, shown in the `DATE` column: `dateTime` when recorded, otherwise `createdAt` in your computer's time zone. `--since` includes the given day or time and `--before` excludes it.
+- Use any combination of `--year`, `--month` (1 to 12) and `--day` (1 to 31) to filter by the file's date. For example, `--day 15` matches the 15th of every month.
 - `--search` finds files where every word occurs in either the name or the caption, ignoring case.
 - `--no-location` keeps files without a location.
 - `--min-size` and `--max-size` keep files whose `sizeBytes` is at least or at most the given size. Both accept KB, MB, GB or TB in powers of 1024, such as `500KB`, `100MB` or `1.5GB`. `sizeBytes` is the size of the stored encrypted file, slightly larger than the original. Files with an unknown size are left out.
@@ -295,7 +300,7 @@ ID        NAME          DATE
 8812301   IMG_0890.jpg  2019-12-09T09:40:13
 ```
 
-`memories list` shows the memories the Ente Photos app would pick for the top of its home screen today: On this day, people, trips, themes such as beaches or sunsets, and earlier weeks, months and years. Each memory lists its files; use `file download` to fetch them. Titles are in English, worded as in the app, such as `Ada is 30!` or `Trip to Lisbon`. Lists show 100 memories; use `--all` or `--limit N` to see more.
+`memories list` shows the memories the Ente Photos app would pick for the top of its home screen today, including On this day, people, trips, themes such as beaches or sunsets, and earlier weeks, months and years. Each memory lists up to 20 files. Use `file download` to fetch them. Titles are in English, worded as in the app, such as `Ada is 30!` or `Trip to Lisbon`. The list shows up to 100 memories by default. Use `--all` or `--limit N` to change how many memories are listed.
 
 The app remembers which memories it has shown you and moves on to others; the CLI keeps no such history, so its picks change once a day instead. It picks the memories the app would show at noon on the current day, so runs on the same day pick the same memories unless your library changes.
 
@@ -364,7 +369,15 @@ Files   339
 Family  none
 ```
 
-`Total` is the plan plus bonuses such as referrals, `Used` and `Files` are what Photos holds, and `Status` says whether the plan is active or expired. In a family the plan and total are the family admin's, and `Family` lists its members, followed by the shared totals and your own limit when the admin has set one. With `--json`, each member has a `status` of `admin`, `member` or `invited`.
+`Total` is the plan plus bonuses such as referrals, `Used` and `Files` are what Photos holds, and `Status` says whether the plan is active or expired. In a family the plan and total are the family admin's, and `Family` lists its members, followed by the shared totals and your own limit when the admin has set one.
+
+With `--json`, storage values are in bytes. `usedStorage`, `storageLimit` and `remainingStorage` cover the whole plan. `storageLimit` is `planStorage` plus `bonusStorage`.
+
+`userStorage` and `userFileCount` correspond to `Used` and `Files` in Photos. On a family plan, `usedStorage` corresponds to `Family used`. The family total and each member's `usedStorage` include Locker storage.
+
+`userAvailableStorage` is how much you can still use. For example, if the family has 40 GB left and you've used 3 GB of your 5 GB limit, `remainingStorage` is 40 GB and `userAvailableStorage` is 2 GB.
+
+`userStorageLimit` is null without a cap, `userFileCount` is null when unknown and `family` is null outside a family. `family.members` has the same fields as `members` in [`account family view`](./accounts.md#share-your-plan-with-a-family).
 
 ## Read as JSON
 
@@ -373,7 +386,7 @@ Lists return arrays and `view` returns one object. IDs are strings; timestamps a
 | Command                                         | Fields                                                                                                                                                                                                                                                                                                    |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `album list`, `album view`                      | `id`, `name`, `type` (`album`, `folder`, `favorites`, `uncategorized`, `defaultHidden`, `quicklink`), `visibility` (`visible`, `archived`, `hidden`), `ownerId`, `updatedAt`                                                                                                                              |
-| `file list`, `file view`                        | `id`, `name`, `type` (`image`, `video`, `livephoto`), `ownerId`, `albumIds`, `createdAt`, `updatedAt`; nullable `modifiedAt`, `location` (`latitude`, `longitude`), `caption`, `hash`, `dateTime`, `offsetTime`, `visibility`, `durationSeconds`, `width`, `height`, `sizeBytes`                          |
+| `file list`, `file view`                        | `id`, `name`, `type` (`image`, `video`, `livephoto`), `ownerId`, `albumIds`, `createdAt`, `updatedAt`; nullable `modifiedAt`, `location` (`latitude`, `longitude`), `caption`, `hash`, `dateTime`, `offsetTime`, `visibility`, `durationSeconds`, `width`, `height` (pixels), `sizeBytes`                 |
 | `file download`                                 | `id`, `output`, `bytes`                                                                                                                                                                                                                                                                                   |
 | `duplicates list`                               | `id`, `sizeBytes`, `reclaimableBytes`, `retainedId`, `files` (`id`, `name`, `albums`: `id`, `name`). `sizeBytes` is the stored encrypted size of one copy; `reclaimableBytes` is the total for the extra copies in that group.                                                                            |
 | `duplicates remove`                             | `dryRun`, `groupIds`, `retainedIds`, `trashIds`, `reclaimableBytes` (total across selected groups). IDs are strings and byte counts are integers; `trashIds` contains planned removals in a dry run and completed removals otherwise.                                                                     |
@@ -387,7 +400,7 @@ Lists return arrays and `view` returns one object. IDs are strings; timestamps a
 | `rewind`                                        | `year`, `mlCoveragePercent` (nullable), `chapters`; see [Summarize a year with Rewind](#summarize-a-year-with-rewind)                                                                                                                                                                                     |
 | `memories list`                                 | `title`, `type` (`onThisDay`, `people`, `trip`, `theme`, `time`, `yearsAgo`), `files` (`id`, `name`, `createdAt`; nullable `dateTime`)                                                                                                                                                                    |
 | `ml export`                                     | JSON Lines on stdout; see [Export machine learning data](#export-machine-learning-data)                                                                                                                                                                                                                   |
-| `usage`                                         | `email`, `planExpiresAt`, `planActive`, `totalBytes`, `usedBytes`, `freeBytes`, `planBytes`, `bonusBytes`; nullable `files`, `family` (`usedBytes`, `storageBytes`, `members`: `id`, `email`, `status`, `admin`, `usedBytes`, `storageLimitBytes`)                                                        |
+| `usage`                                         | `email`, `planExpiresAt`, `planActive`, `planStorage`, `bonusStorage`, `usedStorage`, `storageLimit`, `remainingStorage`, `userStorage`, `userAvailableStorage`, nullable `userStorageLimit`, `userFileCount` and `family` (see [Check storage and file count](#check-storage-and-file-count))            |
 | `export`                                        | See [Automation](./automation.md#export-summary)                                                                                                                                                                                                                                                          |
 
 ## Read offline

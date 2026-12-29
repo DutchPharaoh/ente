@@ -1,12 +1,15 @@
 mod clip_scan;
 mod cluster_averages;
 mod clustering;
+mod clustering_preview;
 mod face_distances;
 mod face_graph;
 mod fill;
+mod graph_clustering;
 mod index;
 mod lock;
 mod state;
+mod vector_rewrite;
 mod writes;
 
 use std::path::Path;
@@ -17,19 +20,25 @@ use ente_core::crypto::Key;
 use ente_vecdb::VecDb;
 
 use crate::db::{self, Connection};
-use crate::ml_db::MlDb;
+use crate::ml_db::{MlDb, VectorPrecision};
 
 pub use clip_scan::{ClipQuery, ClipSimilarity};
 pub use cluster_averages::MeanSuggestion;
 pub use clustering::{
     ClusteredBucket, FaceClusteringPlan, FaceClusteringRequest, FaceClusteringRun,
 };
+pub use clustering_preview::{ClusteringPreview, ClusteringPreviewRequest, PreviewClusters};
 pub use ente_vecdb::{KeyMatches, Match, SearchParams, Stats, VecDbError, quantize_i8};
 pub use face_distances::{FaceDistance, MedianQuery, MedianSuggestion, PersonFaces};
 pub use face_graph::{FaceGraph, NO_NEIGHBOUR};
 pub use fill::{FillOutcome, FillReport};
+pub use graph_clustering::{
+    GraphClustering, GraphClusteringRequest, GraphRegroup, GraphSuggestion, GraphSuggestionRequest,
+    GraphUpdate, RegroupPolicy, RegroupReason,
+};
 pub use index::{CLUSTER_CENTROID_DIMENSIONS, Index};
 pub use state::FillState;
+pub use vector_rewrite::{VectorRewrite, VectorStorage};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -57,7 +66,14 @@ pub struct MlStore {
 
 impl MlStore {
     pub fn open(db_path: impl AsRef<Path>) -> Result<Self> {
-        Self::open_with_setup(db_path.as_ref(), |_| Ok(()), None)
+        Self::open_with_precision(db_path, VectorPrecision::Float32)
+    }
+
+    pub fn open_with_precision(
+        db_path: impl AsRef<Path>,
+        precision: VectorPrecision,
+    ) -> Result<Self> {
+        Self::open_with_setup(db_path.as_ref(), |_| Ok(()), None, precision)
     }
 
     pub fn open_encrypted(
@@ -65,16 +81,22 @@ impl MlStore {
         setup: impl Fn(&Connection) -> db::Result<()>,
         index_key: Key,
     ) -> Result<Self> {
-        Self::open_with_setup(db_path.as_ref(), setup, Some(index_key))
+        Self::open_with_setup(
+            db_path.as_ref(),
+            setup,
+            Some(index_key),
+            VectorPrecision::Float32,
+        )
     }
 
     fn open_with_setup(
         db_path: &Path,
         setup: impl Fn(&Connection) -> db::Result<()>,
         index_key: Option<Key>,
+        precision: VectorPrecision,
     ) -> Result<Self> {
         let db_stem = index::db_stem(db_path)?;
-        let db = MlDb::open_with_setup(db_path, setup)?;
+        let db = MlDb::open_with_setup(db_path, setup)?.with_vector_precision(precision);
         let index_key = index_key.map(Arc::new);
         Ok(Self {
             db,
@@ -240,8 +262,9 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{CLUSTER_CENTROID_DIMENSIONS, FillOutcome, FillReport, FillState, Index, MlStore};
-    use crate::ml_db::vector_encoding::{decode_evector, encode_evector};
+    use crate::ml_db::vector_encoding::{decode_vector, encode_evector};
     use crate::ml_db::{CLIP_EMBEDDING_DIMENSIONS, ClipEmbedding, ClusterSummary, FaceRow};
+    use crate::similar_images;
 
     pub(super) const DB_FILE: &str = "ente.ml.db";
 
@@ -349,7 +372,8 @@ mod tests {
             .unwrap()
             .remove(cluster_id)
             .unwrap();
-        (decode_evector(&summary.avg).unwrap(), summary.count)
+        let mean = decode_vector(&summary.avg).unwrap();
+        (mean.into_iter().map(f64::from).collect(), summary.count)
     }
 
     pub(super) fn assert_direction(actual: &[f64], degrees: f64) {
@@ -494,6 +518,44 @@ mod tests {
         assert_eq!(reopened.fill_state(Index::Clip).unwrap(), FillState::Filled);
         assert!(reopened.contains(Index::Clip, "2").unwrap());
         assert_eq!(live_count(&reopened, Index::Clip), 2);
+    }
+
+    #[test]
+    fn similar_images_releases_index_when_there_are_no_eligible_photos() {
+        let (_directory, store) = open();
+        store.put_clip(&clips([1])).unwrap();
+
+        assert!(
+            similar_images::library_groups(&store, &[], 0.04, false)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!store.indexes[Index::Clip.position()].is_open());
+        assert!(store.contains(Index::Clip, "1").unwrap());
+    }
+
+    #[test]
+    fn similar_images_releases_index_when_there_are_no_new_indexed_photos() {
+        let (_directory, store) = open();
+        store.put_clip(&clips([1])).unwrap();
+        let candidates = [1, 2].map(|file_id| similar_images::Candidate {
+            file_id,
+            created_at_micros: file_id,
+        });
+
+        let extended = similar_images::extend_library_groups(
+            &store,
+            &candidates,
+            Vec::new(),
+            &[1].into_iter().collect(),
+            0.04,
+            false,
+        )
+        .unwrap();
+        assert!(extended.groups.is_empty());
+        assert!(!extended.regrouped);
+        assert!(!store.indexes[Index::Clip.position()].is_open());
+        assert!(store.contains(Index::Clip, "1").unwrap());
     }
 
     #[test]

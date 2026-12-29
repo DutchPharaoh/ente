@@ -5,10 +5,10 @@ import "package:ente_components/ente_components.dart" show AppBarCollapseSpacer;
 import "package:ente_pure_utils/ente_pure_utils.dart";
 import 'package:ente_ui/components/loading_widget.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import "package:flutter/services.dart";
 import "package:flutter_animate/flutter_animate.dart";
 import 'package:logging/logging.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:photos/core/constants.dart';
 import 'package:photos/core/event_bus.dart';
 import 'package:photos/events/event.dart';
@@ -72,6 +72,7 @@ class Gallery extends StatefulWidget {
   final Widget? header;
   final bool scrollInitialPlaceholder;
   final Widget? footer;
+  final List<EnteFile>? selectionItems;
   final Widget emptyState;
   final String? albumName;
   final bool enableFileGrouping;
@@ -119,6 +120,7 @@ class Gallery extends StatefulWidget {
     this.header,
     this.scrollInitialPlaceholder = false,
     this.footer = const SizedBox(height: 212),
+    this.selectionItems,
     this.addHeaderOrFooterEmptyState = true,
     this.emptyState = const EmptyState(),
     this.albumName = '',
@@ -432,7 +434,7 @@ class GalleryState extends State<Gallery> with WidgetsBindingObserver {
       return;
     }
     final groups = GalleryGroups(
-      allFiles: _allGalleryFiles,
+      allFiles: widget.selectionItems ?? _allGalleryFiles,
       groupType: _groupType,
       sortOrderAsc: _sortOrderAsc,
       widthAvailable: widthAvailable,
@@ -1246,6 +1248,7 @@ class GalleryState extends State<Gallery> with WidgetsBindingObserver {
         scrollController: _scrollController,
         child: GalleryContextState(
           sortOrderAsc: _sortOrderAsc,
+          allFilesLoaded: _allFilesLoaded,
           inSelectionMode: widget.inSelectionMode,
           disableSelection: widget.disableSelection,
           type: _groupType,

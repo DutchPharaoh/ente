@@ -123,13 +123,34 @@ ente account family member add bob@example.com
 
 On a paid plan, this starts a family and emails Bob an invite; up to five other accounts can join and share its storage. `ente account family view` shows members, usage and IDs. `ente account family member set-limit bob@example.com --storage 100GB` caps what a member can use (`--no-limit` removes the cap), `ente account family member remove bob@example.com` removes a member or cancels an invite, and a member leaves with `ente account family leave`; both ask for confirmation unless given `--yes`.
 
+With `--json`, `usedStorage`, `storageLimit` and `remainingStorage` cover the whole family, in bytes. Each entry in `members` has `id`, `email`, `status` (`admin`, `member` or `invited`), `admin`, `usedStorage` and `storageLimit` (null without a cap). The family total and each member's `usedStorage` include Locker storage.
+
+## Check Locker usage
+
+Run `ente account login --app locker` to sign in, then `ente locker usage` to see your file count, storage use and limits. On a family plan, the command shows your own usage alongside the shared totals and limits.
+
+With `--json`, storage values are in bytes. `isPaid` tells you whether the plan is paid and `isFamily` whether you share it with a family.
+
+|                       | Files                | Storage            |
+| --------------------- | -------------------- | ------------------ |
+| Your usage            | `userFileCount`      | `userStorage`      |
+| Usage across the plan | `usedFileCount`      | `usedStorage`      |
+| Plan limit            | `fileLimit`          | `storageLimit`     |
+| Remaining on the plan | `remainingFileCount` | `remainingStorage` |
+
+## Manage referrals
+
+Run `ente account referral view` to see your code, referral counts and earned storage. It shows whether referrals are enabled and whether you can claim a code. Usable storage and remaining code changes appear when available.
+
+Use `ente account referral change CODE` to set your code or `ente account referral claim CODE` to apply someone else’s. Code changes are limited and a claim cannot be undone, so both ask for confirmation unless given `--yes`. Only the family admin can change a shared code. With `--json`, change returns `code` and claim returns `claimed`.
+
 ## Show your verification ID
 
 ```sh
 ente account verification-id
 ```
 
-Prints your 24-word verification ID. These are the same words shown in the **Verify** sheet in Photos and Locker. Compare them with the words the other person sees for your account. With `--json`, the result is `{"verificationId": "..."}`.
+Prints your 24-word verification ID. These are the same words an up-to-date Photos or Locker app shows in its **Verify** sheet. Compare them with the words the other person sees for your account. If the IDs differ, update Ente on both devices and compare again. With `--json`, the result is `{"verificationId": "..."}`.
 
 ## Get a token
 
@@ -174,10 +195,14 @@ Prints `Logged out of Ente Auth for "alice@example.com".` Without `--app`, the C
 | `change-email`                                              | `account` (the updated account, with the fields of `view`)                                                                        |
 | `session list`                                              | `id`, `device`, `userAgent`, `ip`, `current`, `createdAt`, `lastUsedAt`                                                           |
 | `session revoke`                                            | `app`, `session` (the revoked session, with the fields of `session list`)                                                         |
-| `family view`                                               | `storageBytes`, `usedBytes`, `expiresAt`, `members` (`id`, `email`, `status`, `admin`, `usedBytes`, nullable `storageLimitBytes`) |
+| `referral view`                                             | `code`, `isEnabled`, `enableApplyCode`, `refCount`, `refUpgradeCount`, `hasAppliedCode`, `earnedStorage`                          |
+| `family view`                                               | `usedStorage`, `storageLimit`, `remainingStorage`, `expiresAt`, `members` (see [Share your plan](#share-your-plan-with-a-family)) |
 | `family leave`                                              | `left`                                                                                                                            |
+| `ente locker usage`                                         | See [Check Locker usage](#check-locker-usage)                                                                                     |
 
-`family create` and the `family member` commands return the same object as `family view`. A member's `status` is `admin`, `member` or `invited`.
+`remainingCodeChangeAttempts` appears only for code owners when the server reports a count, including zero. `earnedStorage` is your total referral bonus in bytes. When the server reports a cap, `usableStorage` is how much counts toward your plan.
+
+`family create` and the `family member` commands return the same object as `family view`.
 
 ## CLI home
 

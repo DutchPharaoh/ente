@@ -5,8 +5,10 @@ import {
 } from "@/components/gallery/header-styles";
 import { usePhotosNavigation } from "@/components/gallery/navigation/PhotosNavigationContext";
 import { SectionBackButton } from "@/components/gallery/SectionBackButton";
+import { photobookAppURL } from "@/services/photobook";
 import { downloadAndSaveCollectionFiles } from "@/services/save";
 import {
+    BookImageIcon,
     CleanIcon,
     Delete02Icon,
     Download04Icon,
@@ -47,7 +49,6 @@ import { ActivityIndicator } from "ente-base/components/mui/ActivityIndicator";
 import { useIsSmallWidth } from "ente-base/components/utils/hooks";
 import { useModalVisibility } from "ente-base/components/utils/modal";
 import { useBaseContext } from "ente-base/context";
-import { isDevBuild } from "ente-base/env";
 import type { AddSaveGroup } from "ente-gallery/components/utils/save-groups";
 import { uniqueFilesByID } from "ente-gallery/utils/file";
 import {
@@ -64,7 +65,6 @@ import {
     GalleryItemsSummary,
 } from "ente-new/photos/components/gallery/ListHeader";
 import { ItemCard } from "ente-new/photos/components/Tiles";
-import { useSettingsSnapshot } from "ente-new/photos/components/utils/use-snapshot";
 import {
     cleanUncategorized,
     defaultHiddenCollectionUserFacingName,
@@ -90,7 +90,7 @@ import {
 import { emptyTrash } from "ente-new/photos/services/trash";
 import { usePhotosAppContext } from "ente-new/photos/types/context";
 import { t } from "i18next";
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Trans } from "react-i18next";
 import { ReviewUploads, ReviewUploadsQuickOption } from "./ReviewUploads";
 
@@ -103,6 +103,7 @@ export interface CollectionHeaderProps {
     onCollectionManageLink: () => void;
     onCollectionCast: () => void;
     onCollectionSlideshow: () => void;
+    onCollectionPrint: (appURL: string) => void;
     onEditAlbumDetails: () => void;
     hasActiveFileSelection: boolean;
     onAddSaveGroup: AddSaveGroup;
@@ -243,6 +244,7 @@ const CollectionHeaderOptions: React.FC<CollectionHeaderProps> = ({
     onCollectionManageLink,
     onCollectionCast,
     onCollectionSlideshow,
+    onCollectionPrint,
     onEditAlbumDetails,
     hasActiveFileSelection,
     onAddSaveGroup,
@@ -263,9 +265,21 @@ const CollectionHeaderOptions: React.FC<CollectionHeaderProps> = ({
         useModalVisibility();
     const { show: showReviewUploads, props: reviewUploadsVisibilityProps } =
         useModalVisibility();
-    const { isInternalUser } = useSettingsSnapshot();
 
     const { type: collectionSummaryType, fileCount } = collectionSummary;
+    const [photobookURL, setPhotobookURL] = useState<string>();
+    useEffect(() => {
+        void photobookAppURL().then(setPhotobookURL);
+    }, []);
+    const onPrint =
+        photobookURL &&
+        activeCollection &&
+        (isAlbumSummary(collectionSummary) ||
+            collectionSummaryType == "userFavorites") &&
+        !isHiddenCollection(activeCollection) &&
+        !collectionSummary.attributes.has("archived")
+            ? () => onCollectionPrint(photobookURL)
+            : undefined;
     const isQuickLinkAlbum =
         activeCollection?.magicMetadata?.data.subType ==
         CollectionSubType.quicklink;
@@ -747,6 +761,7 @@ const CollectionHeaderOptions: React.FC<CollectionHeaderProps> = ({
             showShareQuickOption(collectionSummary) && (
                 <ContextMenuItem
                     key="share"
+                    disabled={hasActiveFileSelection}
                     onClick={
                         isQuickLinkAlbum
                             ? onCollectionManageLink
@@ -755,6 +770,21 @@ const CollectionHeaderOptions: React.FC<CollectionHeaderProps> = ({
                 >
                     {isQuickLinkAlbum ? <LinkIcon /> : <ShareIcon />}
                     {shareOptionLabel(collectionSummary, isQuickLinkAlbum)}
+                </ContextMenuItem>
+            ),
+            onPrint && (
+                <ContextMenuItem
+                    key="photobook"
+                    disabled={hasActiveFileSelection}
+                    onClick={onPrint}
+                >
+                    <HugeiconsIcon
+                        icon={BookImageIcon}
+                        size={22}
+                        strokeWidth={1.5}
+                        aria-hidden
+                    />
+                    {t("print_photobook")}
                 </ContextMenuItem>
             ),
         );
@@ -782,10 +812,9 @@ const CollectionHeaderOptions: React.FC<CollectionHeaderProps> = ({
                     : 0,
             }}
         >
-            {(isInternalUser || isDevBuild) &&
-                canReviewUploads(activeCollection) && (
-                    <ReviewUploadsQuickOption onClick={showReviewUploads} />
-                )}
+            {canReviewUploads(activeCollection) && (
+                <ReviewUploadsQuickOption onClick={showReviewUploads} />
+            )}
             <QuickOptions
                 collectionSummary={collectionSummary}
                 isQuickLinkAlbum={isQuickLinkAlbum}
@@ -793,6 +822,7 @@ const CollectionHeaderOptions: React.FC<CollectionHeaderProps> = ({
                 isDownloadInProgress={isActiveCollectionDownloadInProgress}
                 onMapClick={onShowMap}
                 onEmptyTrashClick={confirmEmptyTrash}
+                onPrint={onPrint}
                 onDownloadClick={downloadCollection}
                 onShareClick={
                     isQuickLinkAlbum
@@ -889,6 +919,7 @@ interface QuickOptionsProps {
     isDownloadInProgress: () => boolean;
     onMapClick: () => void;
     onEmptyTrashClick: () => void;
+    onPrint: (() => void) | undefined;
     onDownloadClick: () => void;
     onShareClick: () => void;
     onCastClick: () => void;
@@ -898,6 +929,7 @@ interface QuickOptionsProps {
 const QuickOptions: React.FC<QuickOptionsProps> = ({
     onMapClick,
     onEmptyTrashClick,
+    onPrint,
     onDownloadClick,
     onShareClick,
     onCastClick,
@@ -951,8 +983,28 @@ const QuickOptions: React.FC<QuickOptionsProps> = ({
                 <ShareQuickOption
                     collectionSummary={collectionSummary}
                     isQuickLinkAlbum={isQuickLinkAlbum}
+                    disabled={hasActiveFileSelection}
                     onClick={onShareClick}
                 />
+            )}
+            {!isSmallWidth && onPrint && (
+                <Tooltip title={t("print_photobook")}>
+                    <span>
+                        <IconButton
+                            disabled={hasActiveFileSelection}
+                            onClick={onPrint}
+                            aria-label={t("print_photobook")}
+                            sx={headerIconButtonSx}
+                        >
+                            <HugeiconsIcon
+                                icon={BookImageIcon}
+                                size={headerIconSize}
+                                strokeWidth={1.5}
+                                aria-hidden
+                            />
+                        </IconButton>
+                    </span>
+                </Tooltip>
             )}
             {showCastQuickOption(collectionSummary) && (
                 <CastQuickOption onClick={onCastClick} />
@@ -1100,10 +1152,9 @@ const shareOptionLabel = (
 const showCastQuickOption = ({ type }: CollectionSummary) =>
     type == "userFavorites";
 
-interface ShareQuickOptionProps {
+interface ShareQuickOptionProps extends OptionProps {
     collectionSummary: CollectionSummary;
     isQuickLinkAlbum: boolean;
-    onClick: () => void;
 }
 
 const ShareIcon: React.FC = () => (
@@ -1140,32 +1191,42 @@ const SmallShareIcon: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
 const ShareQuickOption: React.FC<ShareQuickOptionProps> = ({
     collectionSummary,
     isQuickLinkAlbum,
+    disabled,
     onClick,
-}) => (
-    <Tooltip title={shareOptionLabel(collectionSummary, isQuickLinkAlbum)}>
-        <IconButton onClick={onClick}>
-            <Box
-                sx={{
-                    width: 24,
-                    height: 24,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                }}
-            >
-                {isQuickLinkAlbum ? (
-                    <LinkIcon />
-                ) : (
-                    <HugeiconsIcon
-                        icon={Share08Icon}
-                        size={headerIconSize}
-                        aria-hidden
-                    />
-                )}
-            </Box>
-        </IconButton>
-    </Tooltip>
-);
+}) => {
+    const label = shareOptionLabel(collectionSummary, isQuickLinkAlbum);
+    return (
+        <Tooltip title={label}>
+            <span>
+                <IconButton
+                    disabled={disabled}
+                    onClick={onClick}
+                    aria-label={label}
+                >
+                    <Box
+                        sx={{
+                            width: 24,
+                            height: 24,
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                        }}
+                    >
+                        {isQuickLinkAlbum ? (
+                            <LinkIcon />
+                        ) : (
+                            <HugeiconsIcon
+                                icon={Share08Icon}
+                                size={headerIconSize}
+                                aria-hidden
+                            />
+                        )}
+                    </Box>
+                </IconButton>
+            </span>
+        </Tooltip>
+    );
+};
 
 const CastQuickOption: React.FC<OptionProps> = ({ onClick }) => (
     <Tooltip title={t("cast_to_tv")}>

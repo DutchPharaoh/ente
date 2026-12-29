@@ -473,6 +473,36 @@ Yes, you have several options:
 
 You can manage these settings by opening the shared album (under the "Shared" tab in the Albums section) and selecting the link you want to modify.
 
+### Can I approve guest photos before they appear in the album? {#collect-link-approval}
+
+Yes. If you own the album, enable **Require approval** for your [Collect Link](#create-collect-link). When guests add photos through the link, you or an album admin can review them. Other guests see only approved photos. Photos that collaborators add directly to the album appear right away.
+
+**On mobile:**
+
+1. Open the album and tap the **Share** icon.
+2. Tap **Link settings**.
+3. Enable **Allow adding photos**, then **Require approval**.
+
+**On web:**
+
+1. Open the album and click the **Share** icon.
+2. Click **Manage link**.
+3. Enable **Allow adding photos**, then **Require approval**.
+
+To review photos, open the album and select the shield icon (**Review uploads**). Select one or more photos. On mobile, press and hold the first photo to select it. Choose **Approve** or **Reject**, then confirm.
+
+Rejected photos move to the album owner's **Trash**. The owner can restore them from there.
+
+If you disable **Require approval**, new uploads appear right away. Pending photos stay hidden from other guests. Enable **Require approval** again to review them.
+
+### Can guests see or remove their photos before approval? {#pending-guest-uploads}
+
+Yes. Guests can see their own pending photos in the same browser they used to upload them. A shield marks each one.
+
+To remove a photo, open it, choose **Remove upload** from the three-dot menu, and confirm.
+
+The **Trip** layout doesn't show pending photos.
+
 ### Can I see who added photos to my collect link? {#collect-link-attribution}
 
 When photos are added via a collect link (by people without Ente accounts), you cannot see specifically who added each photo. The photos will appear in your album without attribution.
@@ -692,9 +722,20 @@ Learn more about [public link encryption](/photos/faq/security-and-privacy#publi
 
 The information required to decrypt an album is encrypted with the recipient's public key such that only they can decrypt them.
 
-You can read more about this in our [architecture documentation](https://ente.com/architecture#sharing).
+You can read more about this in our [architecture documentation](https://ente.com/architecture#sharing). Learn more about how sharing is moving to [post-quantum encryption](/photos/faq/security-and-privacy#post-quantum).
 
 In case of sharable links, the key to decrypt the album is appended by the client as a [fragment to the URL](https://en.wikipedia.org/wiki/URI_fragment), and is never sent to our servers.
+
+### How do I check that I am sharing with the right person? {#verification-id}
+
+Every Ente account has a Verification ID, 24 words made from its public keys. Compare the words you see for a person with the words they see for themselves, in person or over a channel you trust.
+
+**On mobile:**
+
+- Your own: open Settings and long-press your email address at the top.
+- Someone else's: while adding them to an album, long-press the person. While adding a trusted contact, tap **Verify**.
+
+If the IDs differ, update Ente on both devices and compare again.
 
 ### Can Ente see my shared photos? {#ente-see-shared}
 

@@ -2,8 +2,8 @@ import "dart:async";
 import "dart:convert";
 import "dart:math";
 
-import "package:flutter/material.dart";
 import "package:logging/logging.dart";
+import "package:material_ui/material_ui.dart";
 import "package:photos/core/configuration.dart";
 import "package:photos/core/event_bus.dart";
 import "package:photos/db/files_db.dart";
@@ -469,6 +469,31 @@ class RitualsService {
   }
 
   Future<void> _scheduleRitualNotifications(Ritual ritual) async {
+    if (!ritual.remindersEnabled ||
+        !_hasAnyEnabledRitualDays(ritual.daysOfWeek)) {
+      final reason = ritual.remindersEnabled
+          ? "no scheduled days"
+          : "reminders disabled";
+      _logger.info(
+        "Clearing scheduled notifications for ritual ${ritual.id} ($reason)",
+      );
+      await NotificationService.instance.clearAllScheduledNotifications(
+        containingPayload: ritual.id,
+        logLines: false,
+      );
+      return;
+    }
+    try {
+      if (!await NotificationService.instance.hasGrantedPermissions()) {
+        _logger.info(
+          "Skipping scheduling ritual reminders for ritual ${ritual.id} (notification permission not granted)",
+        );
+        return;
+      }
+    } catch (e, s) {
+      _logger.severe("Failed to check ritual notification permission", e, s);
+      return;
+    }
     _logger.info(
       "Clearing scheduled notifications for ritual ${ritual.id} (save path)",
     );
@@ -476,12 +501,6 @@ class RitualsService {
       containingPayload: ritual.id,
       logLines: false,
     );
-    if (!ritual.remindersEnabled) {
-      _logger.info(
-        "Skipping scheduling ritual reminders for ritual ${ritual.id} (reminders disabled)",
-      );
-      return;
-    }
     _logger.info(
       "Scheduling ritual reminders for ritual ${ritual.id} (save path)",
     );

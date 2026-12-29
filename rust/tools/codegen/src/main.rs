@@ -23,6 +23,7 @@ struct UniffiCrate<'a> {
 #[derive(Clone, Copy)]
 enum NativeTarget {
     All,
+    Accounts,
     Ensu,
     Cast,
 }
@@ -48,6 +49,7 @@ fn run() -> Result<(), DynError> {
         Some("native") => {
             let target = match args.next().as_deref() {
                 None => NativeTarget::All,
+                Some("accounts") => NativeTarget::Accounts,
                 Some("ensu") => NativeTarget::Ensu,
                 Some("cast") => NativeTarget::Cast,
                 _ => return Err(usage_error()),
@@ -81,11 +83,34 @@ fn run() -> Result<(), DynError> {
 }
 
 fn usage_error() -> DynError {
-    "usage: cargo codegen <native [ensu|cast]|frb [auth|photos|locker]|napi>".into()
+    "usage: cargo codegen <native [accounts|ensu|cast]|frb [auth|photos|locker]|napi>".into()
 }
 
 fn generate_native(target: NativeTarget) -> Result<(), DynError> {
     let rust_root = rust_root()?;
+
+    if matches!(target, NativeTarget::All | NativeTarget::Accounts) {
+        let accounts = UniffiCrate {
+            crate_name: "accounts",
+            crate_dir: rust_root.join("bindings/uniffi/accounts"),
+        };
+        let package = "apple/packages/EnteAccounts";
+        let ffi = format!("{package}/Bindings/Generated");
+        generate_swift(&accounts, &ffi)?;
+        let swift = repo_root()?
+            .join(package)
+            .join("Sources/EnteAccounts/Generated");
+        write_generated_gitignore(&swift)?;
+        fs::rename(
+            repo_root()?.join(ffi).join("accounts.swift"),
+            swift.join("accounts.swift"),
+        )?;
+        generate_kotlin(
+            &accounts,
+            "android/packages/accounts-runtime/generated",
+            "io/ente/accounts/bindings/accounts.kt",
+        )?;
+    }
 
     if matches!(target, NativeTarget::All | NativeTarget::Ensu) {
         let ensu = UniffiCrate {
@@ -175,6 +200,15 @@ fn generate_frb(target: FrbTarget) -> Result<(), DynError> {
     };
     let shared_dir = repo_root.join("mobile/packages/frb/lib");
     write_generated_gitignore(&shared_dir)?;
+    let modules = [
+        "account_deletion",
+        "accounts",
+        "active_sessions",
+        "contacts",
+        "legacy",
+        "lock",
+        "session",
+    ];
     let mut shared_types = HashMap::new();
     for app in apps {
         let package_dir = repo_root.join("mobile/apps").join(app);
@@ -183,21 +217,14 @@ fn generate_frb(target: FrbTarget) -> Result<(), DynError> {
             fs::remove_dir_all(&generated_dir)?;
         }
         generate_frb_package(&package_dir)?;
-        for name in [
-            "account_deletion",
-            "accounts",
-            "active_sessions",
-            "contacts",
-            "legacy",
-            "lock",
-        ] {
+        for name in modules {
             if *app == "auth" && matches!(name, "contacts" | "legacy") {
                 continue;
             }
             let types_path = package_dir
                 .join("lib/src/rust/third_party/ente_frb_lib")
                 .join(format!("{name}/types.dart"));
-            let types = fs::read_to_string(&types_path)?
+            let mut types = fs::read_to_string(&types_path)?
                 .replace(
                     "part 'types.freezed.dart';",
                     &format!("part '{name}.freezed.dart';"),
@@ -207,6 +234,12 @@ fn generate_frb(target: FrbTarget) -> Result<(), DynError> {
                 .collect::<Vec<_>>()
                 .join("\n")
                 + "\n";
+            for module in modules {
+                types = types.replace(
+                    &format!("import '../{module}/types.dart';"),
+                    &format!("import 'package:ente_frb/{module}.dart';"),
+                );
+            }
             if shared_types
                 .get(name)
                 .is_some_and(|previous| previous != &types)
@@ -243,6 +276,11 @@ fn generate_frb(target: FrbTarget) -> Result<(), DynError> {
             "mobile/apps/auth/wear/app/src/main/kotlin",
             "io/ente/auth/watch/bindings/ente_auth_watch.kt",
         )?;
+        let autofill = UniffiCrate {
+            crate_name: "ente_auth_autofill_uniffi",
+            crate_dir: rust_root.join("bindings/uniffi/auth-autofill"),
+        };
+        generate_swift(&autofill, "mobile/apps/auth/ios/AutoFillRust/Generated")?;
     }
     if apps.contains(&"photos") {
         let notifications = UniffiCrate {

@@ -1,5 +1,6 @@
 import { useBook } from "@/context/book";
 import { usePhotoImport } from "@/hooks/usePhotoImport";
+import { usePreviews } from "@/hooks/usePreviews";
 import { useSpreads } from "@/hooks/useSpreads";
 import { normalizeBookPages } from "@/lib/bookPages";
 import {
@@ -15,12 +16,13 @@ import {
     getPrintBinding,
     getPrintExportError,
     getSpineTitle,
+    getSpineTitleError,
     PRINT_BINDINGS,
     PrintExportValidationError,
     type PrintBinding,
     type PrintSelection,
 } from "@/lib/printProducts";
-import { getSpreadLabel } from "@/lib/spreads";
+import { getSpreadLabel, getSpreadPageIndices } from "@/lib/spreads";
 import {
     editorButtonSx,
     editorToolbarButtonSx,
@@ -39,7 +41,9 @@ import {
     useMediaQuery,
 } from "@mui/material";
 import { saveAsFileAndRevokeObjectURL } from "ente-base/utils/web";
+import BookViewer, { type BookViewerHandle } from "ente-photobook/BookViewer";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Layer, Stage } from "react-konva";
 import BookBindingSelect from "./BookBindingSelect";
 import BookHeader from "./BookHeader";
 import BookProgressContent from "./BookProgressContent";
@@ -48,7 +52,6 @@ import BookSidebar, {
     type SidebarTabsState,
 } from "./BookSidebar";
 import BookTitleInput from "./BookTitleInput";
-import BookViewer, { type BookViewerHandle } from "./BookViewer";
 import CheckoutDialog from "./CheckoutDialog";
 import type { CheckoutProgress } from "./CheckoutProgressContent";
 import CoverTypeDialog from "./CoverTypeDialog";
@@ -61,12 +64,17 @@ import {
     MOBILE_QUERY,
 } from "./editorLayout";
 import { ArrowRightIcon, BookIcon, CheckoutIcon, EditIcon } from "./icons";
+import MobileBookViewer from "./MobileBookViewer";
+import PageCanvas from "./PageCanvas";
 import PrintValidationDialog, {
     type PrintValidation,
 } from "./PrintValidationDialog";
 import ResetBookButton from "./ResetBookButton";
 
 type BookAction = "download" | "checkout";
+
+const spineTitleErrorMessage = "Emojis are not supported in the spine title";
+const mobileFooterBottomInset = "max(16px, env(safe-area-inset-bottom))";
 
 function ResultsPage({
     onEdit,
@@ -103,6 +111,7 @@ function ResultsPage({
     const viewerRef = useRef<BookViewerHandle>(null);
     const previewContainerRef = useRef<HTMLElement>(null);
     const [spreadIndex, setSpreadIndex] = useState(0);
+    const Viewer = mobile ? MobileBookViewer : BookViewer;
     const [desktopEditingOpen, setDesktopEditingOpen] = useState(false);
     const [checkoutProgress, setCheckoutProgress] =
         useState<CheckoutProgress>();
@@ -120,7 +129,10 @@ function ResultsPage({
     }>();
     const actionInProgress = useRef(false);
     const [exportProgress, setExportProgress] = useState<number | null>(null);
-    const [exportError, setExportError] = useState<string | null>(null);
+    const [exportError, setExportError] = useState({
+        message: "",
+        open: false,
+    });
     const [originalsProgress, setOriginalsProgress] = useState({
         done: 0,
         total: 0,
@@ -134,6 +146,19 @@ function ResultsPage({
     const exportPages = useMemo(() => normalizeBookPages(pages), [pages]);
     const totalPages = pages.length;
     const spreads = useSpreads(totalPages);
+    const nearbyPhotoIds = useMemo(
+        () =>
+            spreads
+                .slice(Math.max(0, spreadIndex - 1), spreadIndex + 2)
+                .flatMap(getSpreadPageIndices)
+                .flatMap((i) =>
+                    pages[i]!.slots.flatMap(({ photoId }) =>
+                        photoId ? [photoId] : [],
+                    ),
+                ),
+        [pages, spreads, spreadIndex],
+    );
+    usePreviews(nearbyPhotoIds);
     const pageLabel = getSpreadLabel(spreads[spreadIndex], totalPages);
     const isAtStart = spreadIndex === 0;
     const isAtEnd = spreadIndex >= spreads.length - 1;
@@ -180,6 +205,13 @@ function ResultsPage({
         return () => window.removeEventListener("keydown", handleKeyDown);
     }, [isAtStart, isAtEnd]);
 
+    const showExportError = (message: string) =>
+        setExportError({ message, open: true });
+    const dismissExportError = () =>
+        setExportError((previous) => ({ ...previous, open: false }));
+    const mobileSpineTitleError =
+        mobile && exportError.message === spineTitleErrorMessage;
+
     const continueWithCover = (action: BookAction, cover: PrintBinding) => {
         const printSelection = getBindingPrintSelection(cover);
         const validationError = getPrintExportError(
@@ -196,8 +228,12 @@ function ResultsPage({
         }
         if (action === "checkout") {
             const title = getSpineTitle(book.title);
+            if (getSpineTitleError(title)) {
+                showExportError(spineTitleErrorMessage);
+                return;
+            }
             setDeliveryBook({ cover, title });
-            if (deliveryDestination)
+            if (deliveryDestination?.cover === cover)
                 void startCheckout(cover, title, deliveryDestination);
         } else void downloadPdf(printSelection);
     };
@@ -261,7 +297,7 @@ function ResultsPage({
     ) => {
         if (actionInProgress.current) return;
         actionInProgress.current = true;
-        setExportError(null);
+        dismissExportError();
         let attempt = checkoutAttempt.current;
         if (
             attempt?.pages !== pages ||
@@ -308,7 +344,7 @@ function ResultsPage({
                 delete attempt.uploaded;
             setCheckoutProgress(undefined);
             setDeliveryBook(undefined);
-            setExportError(
+            showExportError(
                 error instanceof Error
                     ? error.message
                     : "Checkout failed. Please try again.",
@@ -322,7 +358,7 @@ function ResultsPage({
         if (actionInProgress.current) return;
         actionInProgress.current = true;
         setExportProgress(0);
-        setExportError(null);
+        dismissExportError();
         try {
             const pdf = await preparePdf(
                 selection,
@@ -343,7 +379,7 @@ function ResultsPage({
                 });
             } else {
                 console.error("Export failed:", error);
-                setExportError("Export failed. Please try again.");
+                showExportError("Export failed. Please try again.");
             }
         } finally {
             actionInProgress.current = false;
@@ -437,7 +473,14 @@ function ResultsPage({
                         flexShrink: 0,
                     }}
                 >
-                    <BookTitleInput disabled={busy} />
+                    <BookTitleInput
+                        disabled={busy}
+                        onValidate={(valid) => {
+                            if (!valid) showExportError(spineTitleErrorMessage);
+                            else if (mobileSpineTitleError)
+                                dismissExportError();
+                        }}
+                    />
                     {primaryAction}
                 </Box>
             ) : (
@@ -522,10 +565,30 @@ function ResultsPage({
                         px: { xs: 1, sm: 4 },
                     }}
                 >
-                    <BookViewer
+                    <Viewer
+                        initialSpreadIndex={spreadIndex}
                         ref={viewerRef}
                         pages={pages}
+                        binding={binding}
                         onSpreadChange={handleSpreadChange}
+                        renderPage={(page, width, height, cover) => (
+                            <Stage
+                                width={width}
+                                height={height}
+                                listening={false}
+                            >
+                                <Layer>
+                                    <PageCanvas
+                                        page={page}
+                                        preview
+                                        pageWidth={width}
+                                        pageHeight={height}
+                                        isFrontCover={cover === "front"}
+                                        isBackCover={cover === "back"}
+                                    />
+                                </Layer>
+                            </Stage>
+                        )}
                     />
                 </Box>
             </Box>
@@ -534,6 +597,7 @@ function ResultsPage({
                 <Box
                     component="footer"
                     aria-label="Photobook actions"
+                    inert={mobileSpineTitleError && exportError.open}
                     sx={{
                         display: "flex",
                         justifyContent: "space-between",
@@ -541,7 +605,7 @@ function ResultsPage({
                         gap: 0.5,
                         px: 1,
                         pt: 1,
-                        pb: "max(16px, env(safe-area-inset-bottom))",
+                        pb: mobileFooterBottomInset,
                         flexShrink: 0,
                     }}
                 >
@@ -552,6 +616,7 @@ function ResultsPage({
 
             <DesktopEditingDialog
                 open={mobile && desktopEditingOpen}
+                fromPhotos={book.albumAccessExpiresAt !== undefined}
                 onClose={() => setDesktopEditingOpen(false)}
             />
 
@@ -621,26 +686,31 @@ function ResultsPage({
             </Dialog>
 
             <Snackbar
-                open={Boolean(exportError)}
+                open={exportError.open}
                 autoHideDuration={6000}
-                onClose={() => setExportError(null)}
+                onClose={dismissExportError}
                 anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
                 sx={{
-                    width: "max-content",
+                    width: mobileSpineTitleError ? "100%" : "max-content",
                     maxWidth: "calc(100% - 24px)",
                     left: "50%",
                     right: "auto",
-                    bottom: { xs: 16, sm: 24 },
+                    bottom: mobileSpineTitleError
+                        ? mobileFooterBottomInset
+                        : { xs: 16, sm: 24 },
                     transform: "translateX(-50%)",
                 }}
             >
                 <Alert
-                    onClose={() => setExportError(null)}
+                    onClose={dismissExportError}
                     severity="error"
                     variant="filled"
                     sx={{
                         ...dialogPaperSx,
                         width: "100%",
+                        minHeight: mobileSpineTitleError
+                            ? editorButtonSx.height
+                            : undefined,
                         maxWidth: "none",
                         m: 0,
                         px: 1.5,
@@ -665,7 +735,7 @@ function ResultsPage({
                         "& .MuiAlert-action": { pt: 0, pl: 1 },
                     }}
                 >
-                    {exportError}
+                    {exportError.message}
                 </Alert>
             </Snackbar>
         </Box>

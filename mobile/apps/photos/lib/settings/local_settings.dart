@@ -54,6 +54,23 @@ enum DeletePreference {
   }
 }
 
+enum ShareMode {
+  withoutMetadata("without_metadata"),
+  original("original");
+
+  const ShareMode(this._serializedValue);
+
+  final String _serializedValue;
+
+  static ShareMode? _fromSerializedValue(String? value) {
+    return switch (value) {
+      "without_metadata" => withoutMetadata,
+      "original" => original,
+      _ => null,
+    };
+  }
+}
+
 class LocalSettings {
   static const kCollectionSortPref = "collection_sort_pref";
   static const kGalleryGroupType = "gallery_group_type";
@@ -80,6 +97,7 @@ class LocalSettings {
   static const _albumSlideshowBlurredBackgroundKey =
       "album_slideshow.blurred_background";
   static const _albumSlideshowRandomOrderKey = "album_slideshow.random_order";
+  static const _photobookOpenedKey = "ls.photobook_opened";
   static const onGuestViewKey = "on_guest_view";
   static const _hasConfiguredLinksInAppPermissionKey =
       "has_configured_links_in_app_permission";
@@ -112,6 +130,7 @@ class LocalSettings {
   static const _kLocalGalleryOnboardingPending =
       "ls.local_gallery_onboarding_pending";
   static const _kDeletePreference = "delete_preference";
+  static const _kShareModeDefault = "share_mode_default_v2";
   static const _kSharedPhotoLocationWarningDismissed =
       "shared_photo_location_warning_dismissed";
   static const _kMediaManagementHintDeleteAttempts =
@@ -156,6 +175,11 @@ class LocalSettings {
   }
 
   LocalSettings(this._prefs);
+
+  bool get hasOpenedPhotobook => _prefs.getBool(_photobookOpenedKey) ?? false;
+
+  Future<void> markPhotobookOpened() =>
+      _prefs.setBool(_photobookOpenedKey, true);
 
   bool _getFlag(LocalGalleryFlag flag) {
     final bitmap = _prefs.getInt(_kLocalGalleryFlags) ?? 0;
@@ -758,6 +782,17 @@ class LocalSettings {
       await _prefs.remove(_kDeletePreference);
     } else {
       await _prefs.setString(_kDeletePreference, preference._serializedValue);
+    }
+  }
+
+  ShareMode? getShareModeDefault() =>
+      ShareMode._fromSerializedValue(_prefs.getString(_kShareModeDefault));
+
+  Future<void> setShareModeDefault(ShareMode? mode) async {
+    if (mode == null) {
+      await _prefs.remove(_kShareModeDefault);
+    } else {
+      await _prefs.setString(_kShareModeDefault, mode._serializedValue);
     }
   }
 

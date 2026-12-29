@@ -3,8 +3,8 @@ import "dart:math";
 import "dart:typed_data";
 
 import 'package:ente_pure_utils/ente_pure_utils.dart';
-import 'package:flutter/material.dart';
 import 'package:logging/logging.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:photos/core/cache/thumbnail_in_memory_cache.dart';
 import 'package:photos/core/constants.dart';
 import 'package:photos/core/errors.dart';
@@ -53,6 +53,7 @@ class ThumbnailWidget extends StatefulWidget {
   final bool shouldShowVideoDuration;
   final bool shouldShowVideoOverlayIcon;
   final VoidCallback? onLoadFailed;
+  final ValueChanged<ImageProvider>? onThumbnailLoaded;
 
   ThumbnailWidget(
     this.file, {
@@ -76,6 +77,7 @@ class ThumbnailWidget extends StatefulWidget {
     this.shouldShowVideoDuration = false,
     this.shouldShowVideoOverlayIcon = true,
     this.onLoadFailed,
+    this.onThumbnailLoaded,
   }) : super(key: key ?? Key(file.tag));
 
   @override
@@ -554,6 +556,7 @@ class _ThumbnailWidgetState extends State<ThumbnailWidget> {
         _hasLoadedThumbnail = true;
       });
       precacheImage(imageProvider, context);
+      widget.onThumbnailLoaded?.call(imageProvider);
     }
   }
 

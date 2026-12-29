@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:math';
 
 import 'package:collection/collection.dart';
@@ -9,8 +10,9 @@ import 'package:ente_pure_utils/ente_pure_utils.dart';
 import "package:ente_strings/ente_strings.dart";
 import "package:fast_base58/fast_base58.dart";
 import 'package:flutter/foundation.dart';
-import "package:flutter/material.dart";
+import "package:flutter/services.dart" show MethodChannel;
 import 'package:logging/logging.dart';
+import "package:material_ui/material_ui.dart";
 import 'package:photos/core/configuration.dart';
 import 'package:photos/core/constants.dart';
 import 'package:photos/core/errors.dart';
@@ -47,7 +49,7 @@ import 'package:photos/services/memory_share_service.dart';
 import 'package:photos/services/sync/local_sync_service.dart';
 import 'package:photos/services/sync/remote_sync_service.dart';
 import "package:photos/settings/local_settings.dart";
-import "package:photos/src/rust/api/cast_api.dart";
+import "package:photos/src/rust/api/photobook_api.dart";
 import "package:photos/src/rust/third_party/ente_frb_lib/collections.dart";
 import "package:photos/src/rust/third_party/ente_frb_lib/session.dart";
 import "package:photos/utils/dialog_util.dart";
@@ -110,6 +112,7 @@ class CollectionsService {
   Future<void> init(SharedPreferences preferences) async {
     _prefs = preferences;
     _cacheSavedCollections(await _db.getAllCollections());
+    await _shareAlbumVisibilityWithNSE();
     if (_collectionUpdatedSubscription != null) {
       await _collectionUpdatedSubscription!.cancel();
     }
@@ -175,9 +178,7 @@ class CollectionsService {
     bool shouldFireDeleteEvent = false;
     for (final collection in fetchedCollections) {
       if (collection.isDeleted) {
-        await _filesDB.deleteCollection(collection.id);
-        await _cleanupSocialData(collection.id);
-        await setCollectionSyncTime(collection.id, null);
+        await clearDeletedCollectionData(collection.id);
         if (_collectionIDToCollections.containsKey(collection.id)) {
           shouldFireDeleteEvent = true;
         }
@@ -212,6 +213,7 @@ class CollectionsService {
       _cacheLocalPathAndCollection(collection);
     }
 
+    await _shareAlbumVisibilityWithNSE();
     _logger.info("Collections synced");
     watch.log("${fetchedCollections.length} collection cached refreshed ");
 
@@ -425,12 +427,15 @@ class CollectionsService {
   List<Collection> getHiddenCollections({bool includeDefaultHidden = true}) {
     if (includeDefaultHidden) {
       return _collectionIDToCollections.values
-          .where((c) => c.isHidden())
+          .where((c) => !c.isDeleted && c.isHidden())
           .toList();
     } else {
       return _collectionIDToCollections.values
           .where(
-            (c) => c.isHidden() && c.id != cachedDefaultHiddenCollection?.id,
+            (c) =>
+                !c.isDeleted &&
+                c.isHidden() &&
+                c.id != cachedDefaultHiddenCollection?.id,
           )
           .toList();
     }
@@ -438,14 +443,32 @@ class CollectionsService {
 
   Set<int> getHiddenCollectionIds() {
     return _collectionIDToCollections.values
-        .where((c) => c.isHidden())
+        .where((c) => !c.isDeleted && c.isHidden())
         .map((e) => e.id)
         .toSet();
   }
 
+  Future<void> _shareAlbumVisibilityWithNSE() async {
+    if (!Platform.isIOS || !_config.isLoggedIn() || !hasSyncedCollections()) {
+      return;
+    }
+    final userID = _config.getUserID();
+    if (userID == null) return;
+    try {
+      await const MethodChannel(
+        'io.ente.frame.notifications',
+      ).invokeMethod<void>('setExcludedCollectionIDs', {
+        'userID': userID,
+        'collectionIDs': archivedOrHiddenCollectionIds().toList(),
+      });
+    } catch (e, s) {
+      _logger.warning('Could not share album visibility with the NSE', e, s);
+    }
+  }
+
   Set<int> archivedOrHiddenCollectionIds() {
     return _collectionIDToCollections.values
-        .where((c) => c.isArchived() || c.isHidden())
+        .where((c) => !c.isDeleted && (c.isArchived() || c.isHidden()))
         .map((e) => e.id)
         .toSet();
   }
@@ -909,21 +932,6 @@ class CollectionsService {
     unawaited(_db.insert([updatedCollection]));
   }
 
-  PreparedCastPayload prepareCastPayloadForCollection(
-    Collection collection,
-    String publicKey,
-    String? pqPublicKey,
-  ) {
-    return prepareCastPayload(
-      publicKey: publicKey,
-      pqPublicKey: pqPublicKey,
-      collectionId: collection.id,
-      collectionKey: CryptoUtil.bin2base64(
-        _shareableCollectionKey(collection.id),
-      ),
-    );
-  }
-
   Uint8List _shareableCollectionKey(int collectionID) {
     final collection = _collectionIDToCollections[collectionID];
     final collectionKey = getCollectionKey(collectionID);
@@ -935,6 +943,19 @@ class CollectionsService {
       nameDecryptionNonce: collection?.nameDecryptionNonce,
     );
     return collectionKey;
+  }
+
+  Future<Uri> createPhotobookURL(int collectionID, Uri origin) async {
+    final collection = _collectionIDToCollections[collectionID];
+    final url = await createPhotobookImportLink(
+      session: authenticatedSession(),
+      collectionId: collectionID,
+      collectionKey: getCollectionKey(collectionID),
+      encryptedName: collection?.encryptedName,
+      nameDecryptionNonce: collection?.nameDecryptionNonce,
+      editorOrigin: origin.toString(),
+    );
+    return Uri.parse(url);
   }
 
   SealedCollectionKey _sealCollectionKey(
@@ -1242,6 +1263,12 @@ class CollectionsService {
     LocalSyncService.instance.syncAll().ignore();
   }
 
+  Future<void> clearDeletedCollectionData(int collectionID) async {
+    await _filesDB.deleteCollection(collectionID);
+    await _cleanupSocialData(collectionID);
+    await setCollectionSyncTime(collectionID, null);
+  }
+
   Future<void> _cleanupSocialData(int collectionID, {int attempt = 0}) async {
     try {
       await SocialDB.instance.deleteCollectionData(collectionID);
@@ -1465,6 +1492,7 @@ class CollectionsService {
       collection.magicMetadata = CollectionMagicMetadata.fromJson(jsonToUpdate);
       collection.mMdVersion = currentVersion + 1;
       _collectionIDToCollections[collection.id] = collection;
+      await _shareAlbumVisibilityWithNSE();
 
       sync().ignore();
     } on DioException catch (e) {
@@ -1573,6 +1601,7 @@ class CollectionsService {
       );
       collection.sharedMmdVersion = currentVersion + 1;
       _cacheLocalPathAndCollection(collection);
+      await _shareAlbumVisibilityWithNSE();
       sync().ignore();
     } on DioException catch (e) {
       if (e.response != null && e.response?.statusCode == 409) {
@@ -2066,6 +2095,7 @@ class CollectionsService {
       final collection = await _fromRemoteCollection(collectionData);
       await _db.insert(List.from([collection]));
       _cacheLocalPathAndCollection(collection);
+      await _shareAlbumVisibilityWithNSE();
       return collection;
     } catch (e) {
       if (e is DioException && e.response?.statusCode == 401) {

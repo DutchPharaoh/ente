@@ -13,6 +13,8 @@ export type {
     AccountDeletionSummary,
     LocationCityGroup,
     OpenSessionInput,
+    ReferralDetails,
+    ReferralView,
     SealedCollectionKey,
     Session,
     StoredCollectionKey,
@@ -60,6 +62,26 @@ export const createLocationIndex = async (
 
 export const openSession = async (input: OpenSessionInput): Promise<Session> =>
     (await wasm()).openSession(input);
+
+export const getReferralView = async (session: Session) =>
+    (await wasm()).getReferralView(session);
+
+export const getReferralDetails = async (
+    session: Session,
+    earned: number,
+    cap?: number,
+) =>
+    (await wasm()).getReferralDetails(
+        session,
+        BigInt(earned),
+        cap === undefined ? undefined : BigInt(cap),
+    );
+
+export const changeReferralCode = async (session: Session, code: string) =>
+    (await wasm()).changeReferralCode(session, code);
+
+export const claimReferralCode = async (session: Session, code: string) =>
+    (await wasm()).claimReferralCode(session, code);
 
 export const getAccountDeletionSummary = async (session: Session) =>
     (await wasm()).getAccountDeletionSummary(session);
@@ -123,6 +145,23 @@ export const lockCollectionKey = async (
     session: Session,
     collectionKey: string,
 ) => (await wasm()).collectionsLockKey(session, collectionKey);
+
+export const createPhotobookImportLink = async (
+    session: Session,
+    collectionID: number,
+    collectionKey: string,
+    encryptedName: string | undefined,
+    nameDecryptionNonce: string | undefined,
+    editorOrigin: string,
+) =>
+    (await wasm()).createPhotobookImportLink(
+        session,
+        BigInt(collectionID),
+        collectionKey,
+        encryptedName,
+        nameDecryptionNonce,
+        editorOrigin,
+    );
 
 export const ensureCollectionKeyShareable = async (
     session: Session,

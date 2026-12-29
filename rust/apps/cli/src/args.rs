@@ -7,6 +7,7 @@ use clap::{
 use clap_complete::Shell;
 use ente_location::Coordinate;
 use ente_photos::{
+    calendar::CalendarDate,
     discover::{CATEGORIES, Category},
     similar_images::{DEFAULT_DISTANCE, DISTANCE_RANGE},
 };
@@ -338,8 +339,9 @@ pub enum CodeCommand {
     #[command(
         after_long_help = "Refreshes Auth data first; --offline uses previously synced data.
 Search matches an ID, a displayed name, or words across issuer and account name, ignoring case.
+--website matches a saved AutoFill website or its subdomains.
 Codes in Trash are not listed.
-JSON fields: id, name, issuer, accountName, type (totp, hotp or steam)."
+JSON includes id, name, issuer, accountName, type (totp, hotp or steam) and websites when set."
     )]
     List {
         #[arg(
@@ -349,6 +351,13 @@ JSON fields: id, name, issuer, accountName, type (totp, hotp or steam)."
             value_parser = nonempty_query
         )]
         search: Option<String>,
+        #[arg(
+            long,
+            value_name = "HOST",
+            help = "Filter by AutoFill website (host or URL)",
+            value_parser = website_host
+        )]
+        website: Option<String>,
         #[command(flatten)]
         list: ListArgs,
     },
@@ -360,7 +369,7 @@ Matching ignores case, and every search word must occur in either field.
 Several matches fail and list candidates; narrow the search or use an ID.
 Quote queries containing spaces.
 A code in Trash must be restored in Ente Auth first.
-JSON fields: id, name, issuer, accountName, type, otp, validUntil (UTC).
+JSON includes id, name, issuer, accountName, type, otp, validUntil (UTC) and websites when set.
 HOTP values are not supported yet.
 TOTP accounts can use a single-character Base32 secret.
 Codes use your computer's clock. Make sure its date and time are correct.
@@ -376,6 +385,10 @@ Examples:
         )]
         code: String,
     },
+}
+
+fn website_host(input: &str) -> Result<String, &'static str> {
+    ente_auth::autofill::website_host(input).ok_or("enter a website such as example.com")
 }
 
 fn nonempty_query(query: &str) -> Result<String, String> {
@@ -424,15 +437,21 @@ Examples:
     )]
     Export(PhotosExportArgs),
     #[command(about = "Show storage usage, plan status and file count")]
-    #[command(
-        after_long_help = "Reads your account details from the server; requires network access.
-In a family, the plan and total are the family admin's, and a member limit set by the admin caps your free space.
-JSON fields: email, planExpiresAt (UTC), planActive, totalBytes, usedBytes, freeBytes, planBytes, bonusBytes, files, family.
-planActive is false once the plan has expired; an expired personal plan still counts in totalBytes, as in the apps.
-files is null when the server has no count.
-family is null outside a family; otherwise it contains usedBytes, storageBytes and members.
-Each member has id, email, status (admin, member or invited), admin, usedBytes and storageLimitBytes (null without a cap)."
-    )]
+    #[command(after_long_help = "Requires a Photos login and network access.
+On a family plan, Used is yours and Family used is the shared total.
+
+With --json, storage values are in bytes.
+usedStorage, storageLimit and remainingStorage cover the whole plan.
+storageLimit is planStorage plus bonusStorage.
+userStorage and userFileCount are yours in Photos. userFileCount is null if unknown.
+userStorageLimit is the cap set by your family admin, or null if there is none.
+userAvailableStorage is how much you can still use within both limits.
+
+The result also includes email, planExpiresAt (UTC), planActive and family.
+An expired personal plan still counts in storageLimit when planActive is false.
+family is null outside a family. Each entry in family.members has id, email,
+status (admin, member or invited), admin, usedStorage and storageLimit (null without a cap).
+The family total and each member's usedStorage include Locker storage.")]
     Usage,
     #[command(about = "Find and remove exact duplicate files")]
     Duplicates {
@@ -574,6 +593,18 @@ pub struct PhotosExportArgs {
 
 #[derive(Subcommand)]
 pub enum LockerCommand {
+    #[command(
+        about = "Show Locker usage and limits",
+        after_long_help = "Requires a Locker login and network access.
+On a family plan, see your own usage alongside the shared totals and limits.
+
+With --json, storage values are in bytes.
+isPaid and isFamily indicate a paid plan and a family plan respectively.
+userFileCount and userStorage are yours.
+usedFileCount and usedStorage count toward the plan's fileLimit and storageLimit.
+remainingFileCount and remainingStorage are what's left on the plan."
+    )]
+    Usage,
     #[command(about = "Make an authenticated API request", after_help = API_HELP)]
     Api(ApiArgs),
 }
@@ -690,7 +721,7 @@ createdAt, updatedAt (RFC3339 timestamp strings).
 Nullable fields: modifiedAt (RFC3339 string); location ({latitude, longitude}, numbers);
 caption, hash, dateTime, offsetTime, visibility (strings); durationSeconds, width, height, sizeBytes (integers).
 dateTime and offsetTime retain the stored metadata strings. sizeBytes is the stored size reported by the server.
-A file's date is dateTime when recorded, otherwise createdAt in this computer's time zone. --since, --before, --sort date and the DATE column use it.
+A file's date is dateTime when recorded, otherwise createdAt in this computer's time zone. The date filters, --sort date and the DATE column use it.
 hash comes from Ente's stored metadata. For Live Photos, it can contain the image and video hashes separated by a colon.";
 
 #[derive(Subcommand)]
@@ -699,7 +730,7 @@ pub enum FileCommand {
     #[command(after_long_help = FILE_HELP)]
     List {
         #[command(flatten)]
-        query: FileQuery,
+        query: Box<FileQuery>,
         #[command(flatten)]
         list: ListArgs,
     },
@@ -848,6 +879,24 @@ pub struct FileQuery {
     pub before: Option<i64>,
     #[arg(
         long,
+        value_parser = clap::value_parser!(u16).range(1..=9999),
+        help = "Include files from this year, e.g. 2024"
+    )]
+    pub year: Option<u16>,
+    #[arg(
+        long,
+        value_parser = clap::value_parser!(u8).range(1..=12),
+        help = "Include files from this month of the year (1 to 12)"
+    )]
+    pub month: Option<u8>,
+    #[arg(
+        long,
+        value_parser = clap::value_parser!(u8).range(1..=31),
+        help = "Include files from this day of the month (1 to 31)"
+    )]
+    pub day: Option<u8>,
+    #[arg(
+        long,
         value_name = "TEXT",
         value_parser = nonempty_search,
         help = "Find files by words in their name or caption",
@@ -936,6 +985,16 @@ pub struct FileQuery {
     pub reverse: bool,
 }
 
+impl FileQuery {
+    pub fn date(&self) -> CalendarDate {
+        CalendarDate {
+            year: self.year,
+            month: self.month,
+            day: self.day,
+        }
+    }
+}
+
 const PLACE_HELP: &str = "Refreshes file metadata first; --offline reads previously synced data.
 Groups files by their location and lists the most files first. Files without a location,
 or whose location matches no city (or with --countries, no country), are not counted.
@@ -1013,6 +1072,7 @@ Examples:
 
 const MEMORIES_HELP: &str = "Refreshes Photos data first; --offline reads previously synced data.
 Lists today's memories, as the Ente Photos app picks them for the top of its home screen: On this day, people, trips, themes and earlier years.
+Each memory lists up to 20 files. --limit and --all control how many memories are listed.
 Covers your files and the files others share with you, leaving out hidden and archived files.
 The app remembers which memories it showed you and moves on; the CLI does not, so its picks change once a day instead.
 Runs on the same day pick the same memories unless your library changes.
@@ -1417,6 +1477,20 @@ JSON fields: account (the fields of account view), remoteLogout (boolean), and a
         #[command(subcommand)]
         command: TotpCommand,
     },
+    #[command(about = "Manage your referrals")]
+    Referral {
+        #[command(flatten)]
+        selector: AccountSelector,
+        #[arg(
+            long,
+            global = true,
+            value_enum,
+            help = "Saved app login; defaults to the only app, otherwise Photos"
+        )]
+        app: Option<App>,
+        #[command(subcommand)]
+        command: ReferralCommand,
+    },
     #[command(
         about = "Manage your family plan",
         after_long_help = FAMILY_HELP
@@ -1613,15 +1687,55 @@ Every command except leave prints the family afterwards, like family view.
 Removing a member or leaving asks for confirmation; --yes approves it and --no-input only disables prompts.";
 
 const FAMILY_VIEW_HELP: &str =
-    "JSON: storageBytes, usedBytes, expiresAt (RFC3339) and members, or null outside a family.
-Each member has id, email, status (admin, member or invited), admin, usedBytes and
-storageLimitBytes (null without a limit). Byte counts are integers.
+    "With --json, the result is null outside a family. Storage values are in bytes.
+usedStorage, storageLimit and remainingStorage cover the whole family.
+The family total and each member's usedStorage include Locker storage.
+The result also includes expiresAt (RFC3339) and members.
+Each member has id, email, status (admin, member or invited), admin, usedStorage
+and storageLimit (null without a cap).
 
 Examples:
   ente account family create
   ente account family member add bob@example.com
   ente account family member set-limit bob@example.com --storage 100GB
   ente account family member remove bob@example.com --yes";
+
+#[derive(Subcommand)]
+pub enum ReferralCommand {
+    #[command(
+        about = "Show your referral code, status and bonus storage",
+        after_long_help = "Includes referral counts and claim eligibility. Requires network access.
+With --json, earnedStorage is your total referral bonus in bytes.
+When the server reports a cap, usableStorage is how much counts toward your plan.
+The result also includes code, isEnabled, enableApplyCode, refCount, refUpgradeCount
+and hasAppliedCode. Code owners also see remainingCodeChangeAttempts when available."
+    )]
+    View,
+    #[command(
+        about = "Change your referral code (4 to 20 letters or digits)",
+        after_long_help = "Only the family admin can change a shared code. Changes are limited; account referral view shows how many are left.
+Asks for confirmation; --no-input requires --yes.
+With --json, returns code."
+    )]
+    Change {
+        #[arg(help = "New referral code")]
+        code: String,
+        #[arg(long, help = "Approve this change without prompting")]
+        yes: bool,
+    },
+    #[command(
+        about = "Apply another person's referral code to your account",
+        after_long_help = "Applying a code cannot be undone.
+Asks for confirmation; --no-input requires --yes.
+With --json, returns claimed."
+    )]
+    Claim {
+        #[arg(help = "Referral code you received")]
+        code: String,
+        #[arg(long, help = "Approve this change without prompting")]
+        yes: bool,
+    },
+}
 
 #[derive(Subcommand)]
 pub enum FamilyCommand {
@@ -1757,8 +1871,8 @@ Example:
     #[command(
         about = "Show a user's ID and subscription",
         after_long_help = "JSON returns id, email, createdAt and subscription.
-subscription contains productId, storageBytes and expiresAt, or null when unavailable.
-IDs are strings; timestamps are RFC3339; storageBytes is an integer.
+subscription is null when unavailable. Otherwise it contains productId, storage (in bytes) and expiresAt.
+IDs are strings and timestamps are RFC3339.
 
 Example:
   ente admin --account home user view alice@example.com"
@@ -1800,6 +1914,7 @@ Sizes accept KB, MB, GB and TB, case-insensitive, using powers of 1024; fraction
 Dates accept YYYY-MM-DD (00:00 local time at the start of that date), a local time such as 2027-12-31T18:00,
 or RFC3339 with a timezone.
 Shows old and new limits before confirmation. Paid plans are rejected.
+With --json, returns the updated user as in admin user view.
 
 Example:
   ente admin --account home user update-subscription alice@example.com --no-limit"
@@ -1909,6 +2024,7 @@ mod tests {
                 "ente admin ",
                 "ente account totp ",
                 "ente account family ",
+                "ente account referral ",
                 "ente account session ",
                 "ente account email-mfa ",
                 "ente account change-email",

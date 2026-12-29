@@ -6,6 +6,7 @@ import 'package:ente_auth/core/configuration.dart';
 import 'package:ente_auth/events/trigger_logout_event.dart';
 import 'package:ente_auth/services/authenticated_session.dart';
 import 'package:ente_auth/services/authenticator_service.dart';
+import 'package:ente_auth/services/autofill_service.dart';
 import 'package:ente_auth/services/preference_service.dart';
 import 'package:ente_auth/src/rust/api/sync_api.dart';
 import 'package:ente_auth/src/rust/third_party/ente_frb_lib/session.dart';
@@ -14,6 +15,7 @@ import 'package:ente_base/models/key_attributes.dart';
 import 'package:ente_crypto_api/ente_crypto_api.dart';
 import 'package:ente_events/event_bus.dart';
 import 'package:ente_network/network.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -107,7 +109,7 @@ void main() {
   });
 
   test(
-    'syncs past a full page with tombstones, preserves mid-sync edits on replay, pushes local changes, and deletes via FRB',
+    'syncs past a full page with tombstones, preserves mid-sync edits on subsequent pages, pushes local changes, and deletes via FRB',
     () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
@@ -157,7 +159,7 @@ void main() {
               jsonEncode({'diff': diff, 'timestamp': 9999}),
             );
           } else if (diffCall == 2) {
-            expect(request.uri.queryParameters['sinceTime'], '4999');
+            expect(request.uri.queryParameters['sinceTime'], '5000');
             final edgeRow = (await db.getAll()).firstWhere(
               (e) => e.id == _edgeId,
             );
@@ -168,7 +170,7 @@ void main() {
                   {
                     'id': _edgeId,
                     'createdAt': 10,
-                    'updatedAt': 5000,
+                    'updatedAt': 5001,
                     'isDeleted': false,
                     'encryptedData': 'remote-v1',
                     'header': 'h1',
@@ -265,7 +267,7 @@ void main() {
       );
       expect(requests, [
         'GET /authenticator/entity/diff?sinceTime=0&limit=5000',
-        'GET /authenticator/entity/diff?sinceTime=4999&limit=5000',
+        'GET /authenticator/entity/diff?sinceTime=5000&limit=5000',
         'POST /authenticator/entity?',
         'PUT /authenticator/entity?',
         'GET /authenticator/entity/diff?sinceTime=5001&limit=5000',
@@ -347,6 +349,51 @@ void main() {
       expect(await service.onlineSync(), isFalse);
       await logoutCompleter.future.timeout(const Duration(seconds: 2));
       expect(await db.getAll(), isEmpty);
+    },
+  );
+
+  test(
+    'clears AutoFill before firing logout when 401 arrives while app lock is active',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      await config.setHttpEndpoint('http://127.0.0.1:${server.port}');
+      server.listen((request) async {
+        request.response.statusCode = HttpStatus.unauthorized;
+        await request.response.close();
+      });
+
+      final events = <String>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      messenger.setMockMethodCallHandler(AutoFillService.channel, (call) async {
+        events.add('autofill.${call.method}');
+        return call.method == 'isEnabled' ? true : null;
+      });
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        AutoFillService.resetForTest();
+        messenger.setMockMethodCallHandler(AutoFillService.channel, null);
+      });
+
+      AutoFillService.initialize();
+      final logoutCompleter = Completer<void>();
+      final sub = Bus.instance.on<TriggerLogoutEvent>().listen((_) {
+        events.add('triggerLogout');
+        if (!logoutCompleter.isCompleted) {
+          logoutCompleter.complete();
+        }
+      });
+      addTearDown(sub.cancel);
+
+      expect(await service.onlineSync(), isFalse);
+      await logoutCompleter.future.timeout(const Duration(seconds: 2));
+      expect(events, containsAllInOrder(['autofill.clear', 'triggerLogout']));
+
+      AutoFillService.appLockChanged(false);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(events, isNot(contains('autofill.publish')));
     },
   );
 }

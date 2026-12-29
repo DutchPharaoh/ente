@@ -14,12 +14,12 @@ import "package:ente_strings/ente_strings.dart";
 import "package:ente_ui/theme/theme_config.dart" as ente_ui;
 import 'package:flutter/foundation.dart';
 import "package:flutter/gestures.dart";
-import 'package:flutter/material.dart';
 import "package:flutter/rendering.dart";
 import "package:flutter/services.dart";
 import "package:flutter_displaymode/flutter_displaymode.dart";
 import "package:intl/date_symbol_data_local.dart";
 import 'package:logging/logging.dart';
+import 'package:material_ui/material_ui.dart';
 import "package:media_extension/media_extension_action_types.dart";
 import "package:media_kit/media_kit.dart";
 import "package:package_info_plus/package_info_plus.dart";
@@ -28,7 +28,6 @@ import 'package:photos/app.dart';
 import 'package:photos/core/configuration.dart';
 import 'package:photos/core/constants.dart';
 import 'package:photos/core/error-reporting/super_logging.dart';
-import 'package:photos/core/errors.dart';
 import 'package:photos/core/event_bus.dart';
 import 'package:photos/core/network/network.dart';
 import 'package:photos/db/files_db.dart';
@@ -73,6 +72,7 @@ import "package:photos/utils/device_info.dart";
 import "package:photos/utils/email_util.dart";
 import "package:photos/utils/intent_util.dart";
 import "package:photos/utils/photos_crypto_api_adapter.dart";
+import "package:photos/utils/share_prepare.dart";
 import 'package:rive/rive.dart' as rive;
 import 'package:shared_preferences/shared_preferences.dart';
 import "package:worker_pool/worker_pool.dart";
@@ -190,9 +190,7 @@ Future<void> _runInForeground(
         },
         locale: locale,
         supportedLocales: appSupportedLocales,
-        localizationsDelegates: const [
-          ...StringsLocalizations.localizationsDelegates,
-        ],
+        localizationsDelegates: StringsLocalizations.localizationsDelegates,
         localeListResolutionCallback: localResolutionCallBack,
         lightTheme: lightThemeData,
         darkTheme: darkThemeData,
@@ -362,6 +360,7 @@ Future<void> _runMinimally(
     await SyncService.instance.init(prefs);
     _isSyncInitialized = true;
 
+    AccountSettings.instance.init(host: Configuration.instance);
     await UserService.instance.init();
     SocialNotificationCoordinator.instance.init(prefs);
     await NotificationService.instance.initializeForBackground();
@@ -425,6 +424,8 @@ Future<void> _runMinimally(
             maxFilesToIndex: BgTaskUtils.isRefreshTask(taskId) ? 100 : null,
             control: mlRunControl,
             lockWait: mlLockWait,
+            allowFaceRegroup:
+                Platform.isAndroid && BgTaskUtils.isProcessingTask(taskId),
           );
           _logger.info("[BG TASK] ML run disposition: ${disposition.name}");
         } finally {
@@ -601,7 +602,10 @@ Future<void> _init(
       unawaited(_warmContactsCacheInBackground());
     }
     unawaited(removeRewind2025Leftovers(preferences));
-    if (!isBackground) rewindService.scheduleRefresh();
+    if (!isBackground) {
+      unawaited(cleanupStaleShareCleanBatches());
+      rewindService.scheduleRefresh();
+    }
     logLocalSettings();
     initComplete = true;
     _stopHearBeat = true;
@@ -701,9 +705,7 @@ Future<void> _sync(String caller) async {
   try {
     await SyncService.instance.sync();
   } catch (e, s) {
-    if (!isHandledSyncError(e)) {
-      _logger.warning("Sync error", e, s);
-    }
+    _logger.warning("Sync error", e, s);
   }
 }
 

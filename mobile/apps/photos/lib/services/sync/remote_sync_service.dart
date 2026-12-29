@@ -57,7 +57,7 @@ class RemoteSyncService {
   int _completedUploads = 0;
   int _ignoredUploads = 0;
   late SharedPreferences _prefs;
-  Completer<void>? _existingSync;
+  Completer<bool>? _existingSync;
   bool _isExistingSyncSilent = false;
   StreamSubscription<LocalPhotosUpdatedEvent>? _localPhotosUpdatedSubscription;
 
@@ -112,10 +112,10 @@ class RemoteSyncService {
         });
   }
 
-  Future<void> sync({bool silently = false}) async {
+  bool _canSync() {
     if (!_config.hasConfiguredAccount()) {
       _logger.info("Skipping remote sync since account is not configured");
-      return;
+      return false;
     }
     if (Platform.isIOS &&
         !LocalSyncService.instance.hasCompletedFirstImport() &&
@@ -123,24 +123,63 @@ class RemoteSyncService {
       _logger.info(
         "Deferring remote sync until first gallery import completes",
       );
-      return;
+      return false;
     }
-    if (_existingSync != null) {
-      _logger.info("Remote sync already in progress, skipping");
+    return true;
+  }
+
+  Future<bool> sync({bool silently = false}) async {
+    if (!_canSync()) return true;
+    final existing = _existingSync;
+    if (existing != null) {
+      _logger.info("Joining remote sync in progress");
       // A visible request upgrades an in-flight silent sync.
       if (_isExistingSyncSilent && !silently) {
         _isExistingSyncSilent = false;
       }
-      return _existingSync?.future;
+      return existing.future;
     }
-    _existingSync = Completer<void>();
+    final completion = Completer<bool>();
+    _existingSync = completion;
     _isExistingSyncSilent = silently;
     _logger.info(
       "Starting remote sync " +
           (silently ? "silently" : " with status updates"),
     );
 
+    var canContinue = true;
     try {
+      await _syncUntilIdle();
+    } catch (e, s) {
+      _logger.warning("Error executing remote sync", e, s);
+
+      if (e is NoMediaLocationAccessError) {
+        canContinue = false;
+        Bus.instance.fire(SyncStatusUpdate(SyncStatus.error, error: e));
+      } else if (isDeviceStorageFullError(e)) {
+        throw DeviceStorageFullError();
+      } else if (flagService.internalUser ||
+          // The outer sync uses these errors to update UI state.
+          {
+            UnauthorizedError,
+            NoActiveSubscriptionError,
+            WiFiUnavailableError,
+            StorageLimitExceededError,
+            DeviceStorageFullError,
+            SyncStopRequestedError,
+          }.contains(e.runtimeType)) {
+        rethrow;
+      }
+    } finally {
+      completion.complete(canContinue);
+      _existingSync = null;
+      _isExistingSyncSilent = false;
+    }
+    return canContinue;
+  }
+
+  Future<void> _syncUntilIdle() async {
+    do {
       final canPrepareUploadsInBackground =
           !isProcessBg || await canUseHighBandwidth();
 
@@ -187,17 +226,15 @@ class RemoteSyncService {
       }
       if (hasUploadedFiles) {
         await _pullDiff();
-        _existingSync?.complete();
-        _existingSync = null;
         await syncDeviceCollectionFilesForUpload();
         final hasMoreFilesToBackup = (await _getFilesToBeUploaded()).isNotEmpty;
         _logger.info("hasMoreFilesToBackup?" + hasMoreFilesToBackup.toString());
         if (hasMoreFilesToBackup) {
-          await sync();
-        } else {
-          _logger.info("Fire backup completed event");
-          Bus.instance.fire(SyncStatusUpdate(SyncStatus.completedBackup));
+          _isExistingSyncSilent = false;
+          continue;
         }
+        _logger.info("Fire backup completed event");
+        Bus.instance.fire(SyncStatusUpdate(SyncStatus.completedBackup));
       } else {
         if (filesToBeUploaded.isEmpty) {
           await _uploader.removeStaleFiles();
@@ -209,33 +246,9 @@ class RemoteSyncService {
           );
           Bus.instance.fire(SyncStatusUpdate(SyncStatus.completedBackup));
         }
-        _existingSync?.complete();
-        _existingSync = null;
       }
-    } catch (e, s) {
-      _existingSync?.complete();
-      _existingSync = null;
-      _logger.warning("Error executing remote sync", e, s);
-
-      if (isDeviceStorageFullError(e)) {
-        throw DeviceStorageFullError();
-      }
-      if (flagService.internalUser ||
-          // The outer sync uses these errors to update UI state.
-          {
-            UnauthorizedError,
-            NoActiveSubscriptionError,
-            WiFiUnavailableError,
-            StorageLimitExceededError,
-            DeviceStorageFullError,
-            SyncStopRequestedError,
-            NoMediaLocationAccessError,
-          }.contains(e.runtimeType)) {
-        rethrow;
-      }
-    } finally {
-      _isExistingSyncSilent = false;
-    }
+      return;
+    } while (_canSync());
   }
 
   bool isFirstRemoteSyncDone() {
@@ -329,11 +342,18 @@ class RemoteSyncService {
       collectionID,
       sinceTime,
     );
+    final existingUploadIDs = await _db.getExistingUploadIDs(collectionID, [
+      for (final file in diff.updatedFiles) file.uploadedFileID!,
+      for (final file in diff.deletedFiles) file.uploadedFileID!,
+    ]);
+    diff.deletedFiles.removeWhere(
+      (file) => !existingUploadIDs.contains(file.uploadedFileID),
+    );
     if (diff.deletedFiles.isNotEmpty) {
       await _syncCollectionDiffDelete(diff, collectionID);
     }
     if (diff.updatedFiles.isNotEmpty) {
-      await _storeDiff(diff.updatedFiles, collectionID);
+      await _storeDiff(diff.updatedFiles, existingUploadIDs);
       _logger.info(
         "[Collection-$collectionID] Updated ${diff.updatedFiles.length} files"
         " from remote",
@@ -814,6 +834,8 @@ class RemoteSyncService {
         .onError((error, stackTrace) {
           return _onFileUploadError(error, stackTrace, file);
         });
+    // An upload can fail while we're still queuing files, before Future.wait.
+    future.ignore();
     futures.add(future);
   }
 
@@ -865,7 +887,10 @@ class RemoteSyncService {
 
   // Moving an edited file between collections does not invalidate cached media
   // because the cache is keyed by upload ID.
-  Future<void> _storeDiff(List<EnteFile> diff, int collectionID) async {
+  Future<void> _storeDiff(
+    List<EnteFile> diff,
+    Set<int> existingUploadIDs,
+  ) async {
     int sharedFileNew = 0,
         sharedFileUpdated = 0,
         localUploadedFromDevice = 0,
@@ -878,15 +903,13 @@ class RemoteSyncService {
 
     final List<EnteFile> toBeInserted = [];
     for (EnteFile remoteFile in diff) {
-      // DiffFetcher preserves generatedID for existing uploadedFileID and
-      // collectionID pairs.
       EnteFile? existingFile;
-      if (remoteFile.generatedID != null) {
-        // The row may have been replaced since the diff was fetched.
+      if (existingUploadIDs.contains(remoteFile.uploadedFileID)) {
         existingFile = await _db.getUploadedFile(
           remoteFile.uploadedFileID!,
           remoteFile.collectionID!,
         );
+        remoteFile.generatedID = existingFile?.generatedID;
         if (existingFile != null &&
             _shouldClearCache(remoteFile, existingFile)) {
           needsGalleryReload = true;

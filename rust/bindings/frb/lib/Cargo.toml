@@ -8,6 +8,7 @@ contacts = ["dep:ente-contacts"]
 legacy = ["dep:ente-legacy"]
 locker = ["dep:ente-locker"]
 ocr = ["dep:ente-assets", "dep:ente-ml", "dep:log"]
+referrals = []
 
 [dependencies]
 ente-accounts.workspace = true
@@ -22,6 +23,7 @@ ente-ml = { workspace = true, optional = true }
 flutter_rust_bridge.workspace = true
 hex.workspace = true
 log = { workspace = true, optional = true }
+serde_json.workspace = true
 
 [lints]
 workspace = true
